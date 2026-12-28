@@ -5,7 +5,8 @@ class_name TileFactory
 const NAMES := ["plain", "grass_top", "grass_side", "dirt", "stone", "cobble", "sand", "planks",
 	"log_side", "log_top", "leaves", "brick", "stone_brick", "marble", "glass", "water", "ice",
 	"snow", "roof", "asphalt", "gravel", "tnt_side", "tnt_top", "pad", "books", "hay", "pumpkin",
-	"cactus", "metal", "checker", "blossom", "confetti"]
+	"cactus", "metal", "checker", "blossom", "confetti",
+	"crack1", "crack2", "crack3", "crack4"]
 
 static var texture: Texture2DArray
 static var _n: Array[float] = []
@@ -141,4 +142,22 @@ static func _pixel(tile: String, x: int, y: int, n: float, m: float) -> Color:
 			if n > 0.72:
 				return Color.from_hsv(m, 0.7, 1.0)
 			return Color("f7f4ff")
+		"crack1", "crack2", "crack3", "crack4":
+			return Color(0.05, 0.03, 0.02, 0.8) if _cracked(x, y, tile.right(1).to_int()) else Color(0, 0, 0, 0)
 	return Color.MAGENTA
+
+
+## Jagged lines that reach further from the middle with each stage.
+static func _cracked(x: int, y: int, stage: int) -> bool:
+	var lines := [[8, 8, 3, 5], [8, 8, 13, 4], [8, 8, 10, 14], [8, 8, 2, 12], [3, 5, 1, 1],
+		[13, 4, 15, 8], [10, 14, 14, 13], [5, 6, 7, 1]]
+	var p := Vector2(x, y)
+	for i in mini(stage * 2, lines.size()):
+		var l: Array = lines[i]
+		var a := Vector2(l[0], l[1])
+		var b := Vector2(l[2], l[3])
+		var bend := (a + b) * 0.5 + Vector2(1, -1) * (1.0 if i % 2 == 0 else -1.0)
+		for s: Array in [[a, bend], [bend, b]]:
+			if Geometry2D.get_closest_point_to_segment(p, s[0], s[1]).distance_to(p) < 0.55:
+				return true
+	return false

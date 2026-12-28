@@ -34,6 +34,8 @@ var _ghost_mat: ShaderMaterial
 var _line_mat: StandardMaterial3D
 var _ghost_item := -1
 var _underwater := false
+var _crack: MeshInstance3D
+var _crack_meshes: Array[ArrayMesh] = []
 var _view := 96.0
 var _ghost_shape := 0
 var _bursts: Array[CPUParticles3D] = []
@@ -47,7 +49,9 @@ const TIMES := [
 
 func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderMaterial, sounds: Sfx) -> void:
 	meta = {"file": data.file, "name": data.name, "type": int(data.type), "seed": int(data.seed),
-		"quirks": bool(data.get("quirks", false))}
+		"quirks": bool(data.get("quirks", false)),
+		"explore": bool(data.get("explore", false)), "hold": float(data.get("hold", 1.0)),
+		"cracks": bool(data.get("cracks", false)), "buttons": bool(data.get("buttons", true))}
 	sfx = sounds
 	_mats = block_mats
 	_mob_mat = mob_mat
@@ -67,6 +71,7 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 	mobs.setup(world, _mob_mat)
 	_build_sky()
 	_build_preview()
+	_build_cracks()
 	_build_bursts()
 	if fresh:
 		player.pos = Vector3(128.5, world.ground_below(Vector3(128.5, World.H - 1, 128.5), World.H) + 0.01, 128.5)
@@ -194,7 +199,7 @@ func rotation_for(_item: Dictionary) -> int:
 
 
 func place(item: Dictionary, ray: Array) -> bool:
-	if item.is_empty():
+	if meta.explore or item.is_empty():
 		return false
 	var hit := aim(ray)
 	if hit.is_empty():
@@ -257,6 +262,8 @@ func _after_place(sound: String) -> void:
 
 
 func erase(ray: Array, item: Dictionary) -> bool:
+	if meta.explore:
+		return false
 	var water: bool = item.get("key", "") == "water"
 	var hit := aim(ray, water)
 	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
@@ -332,6 +339,9 @@ func use(ray: Array) -> bool:
 		return true
 	match action:
 		"tnt":
+			if meta.explore:
+				message.emit("TNT is off in Explore")
+				return true
 			var batch := []
 			_remember(batch)
 			ignite(c, batch, FUSE)
@@ -358,6 +368,75 @@ func use(ray: Array) -> bool:
 	return false
 
 
+## Explore is for trying out builds: nothing can be placed, broken or blown up.
+func set_explore(on: bool) -> bool:
+	if on and not _primed.is_empty():
+		message.emit("Wait for the TNT first")
+		return false
+	meta.explore = on
+	changed = true
+	return true
+
+
+## True when tapping this should build against it instead of using it. Only with
+## the Build button off, a block or tree in hand, and furniture or a seat tapped.
+func builds_on(item: Dictionary, ray: Array) -> bool:
+	if meta.buttons or meta.explore or item.is_empty() or item.type == "mob":
+		return false
+	var hit := aim(ray)
+	if hit.is_empty() or mobs.pick(ray[0], ray[1], minf(hit.dist, REACH)) >= 0:
+		return false
+	var key := BlockDB.item_for(hit.id)
+	return BlockDB.use[hit.id] == "sit" or (key != "" and BlockDB.item_by_key[key].cat == "Furniture")
+
+
+## What holding a finger here would break: {} or {id, cell}; cell is null for a creature.
+func dig_target(ray: Array, item: Dictionary) -> Dictionary:
+	if meta.explore:
+		return {}
+	var hit := aim(ray, item.get("key", "") == "water")
+	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
+	if i >= 0:
+		return {"id": "mob%d" % i, "cell": null}
+	if hit.is_empty() or hit.cell.y == 0:
+		return {}
+	return {"id": hit.cell, "cell": hit.cell}
+
+
+## Outlines the block being held and, if asked, cracks it. progress runs 0 to 1.
+func show_digging(cell: Variant, progress: float) -> void:
+	_crack.visible = false
+	if cell == null:
+		return
+	var box: AABB = BlockDB.bounds[world.id_at(cell)][world.shape_at(cell)]
+	_ghost.visible = false
+	_outline.visible = true
+	_outline.transform = Transform3D(Basis.from_scale(box.size), Vector3(cell) + box.position)
+	_line_mat.albedo_color = Color.WHITE
+	if not meta.cracks:
+		return
+	_crack.visible = true
+	_crack.mesh = _crack_meshes[clampi(int(progress * 4.0), 0, 3)]
+	_crack.transform = Transform3D(Basis.from_scale(box.size * 1.006), Vector3(cell) + box.position - box.size * 0.003)
+
+
+func _build_cracks() -> void:
+	for stage in 4:
+		var s := Mesher.Surface.new()
+		var layer := float(TileFactory.layer("crack%d" % (stage + 1)))
+		for f in 6:
+			for k in 4:
+				s.v.append(Mesher.CORNERS[f][k])
+				s.c.append(Color.WHITE)
+				s.uv2.append(Vector2(layer, 0))
+			s.uv.append_array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
+			s.quad(false)
+		_crack_meshes.append(Mesher.to_mesh([s.arrays()], [_mats[1]]))
+	_crack = MeshInstance3D.new()
+	_crack.visible = false
+	add_child(_crack)
+
+
 # --- undo --------------------------------------------------------------------
 
 func _remember(batch: Array) -> void:
@@ -367,7 +446,7 @@ func _remember(batch: Array) -> void:
 
 
 func undo() -> bool:
-	if world.busy_writing():
+	if meta.explore or world.busy_writing():
 		return false
 	if _undo.is_empty():
 		message.emit("Nothing to undo")

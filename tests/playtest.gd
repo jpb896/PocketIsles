@@ -104,7 +104,7 @@ func run() -> void:
 	var sp := Vector2(700, 420); var h2 := g.aim(g.screen_ray(sp))
 	await tap(sp)
 	check("tap builds at finger", w.id_at(h2.spot) == BlockDB.id_of("planks"), h2.spot)
-	touch(3, sp, true); await secs(0.7); touch(3, sp, false); await frames(2)
+	touch(3, sp, true); await secs(1.3); touch(3, sp, false); await frames(2)
 	check("long press clears", w.id_at(h2.spot) == 0)
 	var n0 := w.edits.size()
 	# jump

@@ -130,6 +130,7 @@ func _layout() -> void:
 		"undo": [Vector2(w - 66, h - 476), 34.0],
 		"camera": [Vector2(w - 66, 60), 34.0],
 		"time": [Vector2(w - 148, 60), 34.0],
+		"explore": [Vector2(w - 230, 60), 34.0],
 		"menu": [Vector2(60, 60), 34.0]}
 	var cell := 66.0
 	var total := cell * SLOTS
@@ -158,16 +159,22 @@ func _input(e: InputEvent) -> void:
 
 
 func _shown(b: String) -> bool:
-	return b != "down" or game.player.flying
+	if b == "down":
+		return game.player.flying
+	if b in ["place", "break"]:
+		return game.meta.buttons and not game.meta.explore
+	if b in ["rotate", "undo"]:
+		return not game.meta.explore
+	return true
 
 
 func _press(i: int, p: Vector2) -> void:
-	if _bar.grow(6).has_point(p):
+	if not game.meta.explore and _bar.grow(6).has_point(p):
 		var n := clampi(int((p.x - _bar.position.x) / _bar.size.x * SLOTS), 0, SLOTS - 1)
 		_fingers[i] = {"role": "slot", "slot": n, "start": p, "time": 0.0, "moved": false}
 		select(n)
 		return
-	if _bag.grow(8).has_point(p):
+	if not game.meta.explore and _bag.grow(8).has_point(p):
 		game.sfx.play("tap")
 		open_bag.emit()
 		return
@@ -183,7 +190,7 @@ func _press(i: int, p: Vector2) -> void:
 		for f: Dictionary in _fingers.values():
 			if f.role == "stick":
 				stick = false
-	_fingers[i] = {"role": "stick" if stick else "look", "start": p, "time": 0.0, "moved": false, "erasing": false, "at": p}
+	_fingers[i] = {"role": "stick" if stick else "look", "start": p, "time": 0.0, "moved": false, "erasing": false, "at": p, "dig": 0.0}
 	if stick:
 		_stick_base = p.clamp(Vector2(STICK + 20, 0), size - Vector2(0, STICK + 20))
 		queue_redraw()
@@ -220,6 +227,8 @@ func _release(i: int, canceled: bool) -> void:
 ## A quick tap uses whatever was touched; if it can't be used, it builds there.
 func tap(p: Vector2) -> void:
 	var ray := game.screen_ray(p)
+	if game.builds_on(held(), ray) and game.place(held(), ray):
+		return
 	if not game.use(ray):
 		game.place(held(), ray)
 
@@ -247,6 +256,11 @@ func _button_down(b: String) -> void:
 			game.set_time((game.time_index + 1) % Game.TIMES.size())
 			toast(Game.TIMES[game.time_index].name)
 			game.changed = true
+		"explore":
+			if game.set_explore(not game.meta.explore):
+				_hold.clear()
+				toast("Explore: your builds are safe" if game.meta.explore else "Building")
+				game.sfx.play("tap")
 		"menu":
 			game.sfx.play("tap")
 			open_menu.emit()
@@ -289,7 +303,10 @@ func _desktop(e: InputEvent) -> void:
 			KEY_R: _button_down("rotate")
 			KEY_V: _button_down("camera")
 			KEY_T: _button_down("time")
-			KEY_E: open_bag.emit()
+			KEY_E:
+				if not game.meta.explore:
+					open_bag.emit()
+			KEY_X: _button_down("explore")
 			KEY_ESCAPE:
 				if captured:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -313,13 +330,6 @@ func _process(dt: float) -> void:
 			if hotbar[f.slot] != "":
 				empty_slot(f.slot)
 				toast("Slot emptied")
-		# press and hold on the world to clear blocks under the finger
-		if f.role in ["look", "stick"] and not f.moved and f.time > 0.42:
-			f.time = 0.42 - REPEAT
-			f.erasing = true
-			game.erase(game.screen_ray(f.at), held())
-		if f.get("erasing", false):
-			f.time = maxf(f.time, TAP_TIME)
 	var keys := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)),
 		float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
 	var pl := game.player
@@ -335,7 +345,9 @@ func _process(dt: float) -> void:
 					game.place(held(), game.center_ray())
 			else:
 				game.erase(game.center_ray(), held())
-	game.update_preview(held(), true)
+	# with the Build button off, taps build under the finger, so no crosshair preview
+	game.update_preview(held(), game.meta.buttons and not game.meta.explore)
+	_dig(dt)
 	if game.is_underwater() != _tinted:
 		_tinted = game.is_underwater()
 		queue_redraw()
@@ -343,6 +355,39 @@ func _process(dt: float) -> void:
 		_note_left -= dt
 		if _note_left <= 0.0:
 			queue_redraw()
+
+
+## Holding a finger still on a block breaks it after the world's hold delay.
+## Each new block needs the full delay again.
+func _dig(dt: float) -> void:
+	var cell: Variant = null
+	var progress := 0.0
+	for f: Dictionary in _fingers.values():
+		if not f.role in ["look", "stick"] or f.moved or f.time <= TAP_TIME:
+			continue
+		var ray := game.screen_ray(f.at)
+		var target := game.dig_target(ray, held())
+		if target.is_empty():
+			f.erase("target")
+			f.dig = 0.0
+			continue
+		if not f.has("target"):
+			f.target = target.id
+			f.dig = f.time if not f.get("dug", false) else 0.0
+		elif typeof(f.target) != typeof(target.id) or f.target != target.id:
+			f.target = target.id
+			f.dig = 0.0
+		else:
+			f.dig += dt
+		if f.dig >= game.meta.hold:
+			game.erase(ray, held())
+			f.erase("target")
+			f.dug = true
+			f.dig = 0.0
+		else:
+			cell = target.cell
+			progress = f.dig / game.meta.hold
+	game.show_digging(cell, progress)
 
 
 # --- drawing (only when something changes) -----------------------------------
@@ -356,7 +401,8 @@ func _draw() -> void:
 	draw_circle(_stick_base, STICK, Color(1, 1, 1, 0.35), false, 3.0, true)
 	draw_circle(_stick_base + _stick_knob, 34.0, Color(1, 1, 1, 0.6), true, -1, true)
 	var c := size * 0.5
-	for d: Vector2 in [Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+	var aim_dot: bool = game.meta.buttons or game.meta.explore or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	for d: Vector2 in ([Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN] if aim_dot else []):
 		draw_line(c + d * 5, c + d * 14, Color(0, 0, 0, 0.45), 5.0)
 		draw_line(c + d * 6, c + d * 13, INK, 2.5)
 	var down := {}
@@ -367,11 +413,12 @@ func _draw() -> void:
 			continue
 		var p: Vector2 = _buttons[b][0]
 		var r: float = _buttons[b][1]
-		var lit: bool = down.has(b) or (b == "fly" and game.player.flying)
+		var lit: bool = down.has(b) or (b == "fly" and game.player.flying) or (b == "explore" and game.meta.explore)
 		draw_circle(p, r, LIT if lit else PANEL, true, -1, true)
 		draw_circle(p, r, Color(1, 1, 1, 0.45), false, 2.5, true)
 		_glyph(b, p, r * 0.5)
-	_draw_bar()
+	if not game.meta.explore:
+		_draw_bar()
 	if _note_left > 0.0:
 		var font := get_theme_default_font()
 		var w := font.get_string_size(_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
@@ -435,6 +482,13 @@ func _glyph(b: String, p: Vector2, s: float) -> void:
 			for i in 8:
 				var v := Vector2.from_angle(i * TAU / 8.0)
 				draw_line(p + v * s * 0.62, p + v * s * 0.95, INK, w * 0.8, true)
+		"explore":
+			var eye: PackedVector2Array = []
+			for i in 25:
+				var a := i * TAU / 24.0
+				eye.append(p + Vector2(cos(a) * s, sin(a) * s * 0.6))
+			draw_polyline(eye, INK, w, true)
+			draw_circle(p, s * 0.3, INK, true, -1, true)
 		"menu":
 			for y in [-0.55, 0.0, 0.55]:
 				draw_line(p + Vector2(-s * 0.75, y * s), p + Vector2(s * 0.75, y * s), INK, w, true)

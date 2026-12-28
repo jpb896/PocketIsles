@@ -374,6 +374,9 @@ func show_world_settings(world_name: String) -> void:
 		DisplayServer.clipboard_set(code)
 		copy.text = "Copied")
 	_label(v, "The seed recreates the landscape, not what you've built.", 20, Color("b8c6e0"))
+	_world_choice(v, "Hold time to break", "hold", [0.5, 1.0, 2.0, 3.0], "%.1f s")
+	_world_choice(v, "Crack animation", "cracks", [false, true])
+	_world_choice(v, "Build and Clear buttons", "buttons", [true, false])
 	var quirks := HBoxContainer.new()
 	v.add_child(quirks)
 	_label(quirks, "Classic quirks").size_flags_horizontal = SIZE_EXPAND_FILL
@@ -385,6 +388,25 @@ func show_world_settings(world_name: String) -> void:
 		toggle.text = "On" if meta.quirks else "Off")
 	_label(v, "Brings back 0.1.1's unjoined corners and underwater look.", 20, Color("b8c6e0"))
 	_button(v, "Back", show_pause.bind(world_name))
+
+
+## Like _choice, for a setting that belongs to the open world.
+func _world_choice(parent: Node, title: String, key: String, values: Array, format := "") -> void:
+	var meta: Dictionary = hud.game.meta
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	_label(row, title).size_flags_horizontal = SIZE_EXPAND_FILL
+	var show_value := func() -> String:
+		if meta[key] is bool:
+			return "On" if meta[key] else "Off"
+		return format % meta[key]
+	var b := _button(row, show_value.call(), func() -> void: pass, Color("39435c"))
+	b.name = key
+	b.custom_minimum_size = Vector2(190, 54)
+	b.pressed.connect(func() -> void:
+		meta[key] = values[(values.find(meta[key]) + 1) % values.size()]
+		b.text = show_value.call()
+		hud.game.changed = true)
 
 
 func show_pause(world_name: String) -> void:
@@ -403,7 +425,8 @@ func _show_help(world_name: String) -> void:
 	var v := _panel(860)
 	_label(v, "How to play", 34)
 	for line: String in ["Left thumb: move.  Right side: drag to look around.",
-			"Tap the world to build there. Hold your finger still to clear blocks.",
+			"Tap the world to build there. Hold your finger still on a block to break it.",
+			"The eye button is Explore: walk around your builds without changing them.",
 			"The big buttons build and clear at the crosshair. Hold them to keep going.",
 			"Tap doors, lamps, beds, seats, speakers and animals to use them.",
 			"Tap TNT to light it. Undo puts everything back.",

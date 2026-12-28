@@ -47,6 +47,13 @@ Type a seed when creating a world, or leave it empty for a random one. In a worl
 **World settings** to copy its seed, such as `Islands:482913`. **Copy** on the title screen duplicates a
 world, buildings and all. **Classic quirks** brings back 0.1.1's corners and underwater look for one world.
 
+## Explore and building controls
+
+The eye button (X on a keyboard) switches **Explore** on: nothing can be placed, broken or blown up, but
+doors, lamps, seats and animals still work. **World settings** has the hold time to break (0.5 to 3 s),
+an optional crack animation, and a switch that hides the Build and Clear buttons. With them hidden, a tap
+with a block in hand builds against furniture and seats; use them with an empty hand.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.
