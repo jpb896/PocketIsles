@@ -13,6 +13,8 @@ const MAX_JOBS := 3
 const MAX_LAMPS := 16
 
 var data := PackedByteArray()
+var classic := false ## "Classic quirks": 0.1.1 corners and underwater look
+var _sea_underside: MeshInstance3D
 var rots: Array[Dictionary] = [] ## per chunk: world index -> rotation (or filler direction)
 var lamps: Array[Dictionary] = [] ## per chunk: world index -> true
 var edits := {} ## world index -> id | rotation << 8; this is what gets saved
@@ -95,7 +97,7 @@ func rot_at(c: Vector3i) -> int:
 func shape_for(c: Vector3i, id: int, rot: int) -> int:
 	if BlockDB.kind[id] != BlockDB.MODEL:
 		return 0
-	if BlockDB.joins[id] == 0:
+	if BlockDB.joins[id] == 0 or classic:
 		return rot & 3
 	return BlockDB.shape(id, rot, func(o: Vector3i) -> Array: return [id_at(c + o), rot_at(c + o)])
 
@@ -307,6 +309,7 @@ func _rots_near(ck: int) -> Dictionary:
 
 func _job(ck: int, snap: PackedByteArray, r: Dictionary, l: PackedVector3Array, origin: Vector3i) -> void:
 	var m := Mesher.new()
+	m.classic = classic
 	m.build(snap, r, l, origin)
 	var out := [ck, m.solid.arrays(), m.clear.arrays()]
 	_lock.lock()
@@ -425,6 +428,11 @@ func _build_far_sea() -> void:
 		mesh.surface_set_material(0, materials[layer])
 		node.mesh = mesh
 		add_child(node)
+		if layer:
+			_sea_underside = MeshInstance3D.new()
+			_sea_underside.mesh = Mesher.to_mesh([s.reversed().arrays()], [materials[1]])
+			_sea_underside.visible = not classic
+			add_child(_sea_underside)
 
 
 func shutdown() -> void:
@@ -432,6 +440,25 @@ func shutdown() -> void:
 	for id: int in _running.values():
 		WorkerThreadPool.wait_for_task_completion(id)
 	_running.clear()
+
+
+## Switches the quirks on or off and rebuilds what is on screen.
+func set_classic(on: bool) -> void:
+	if on == classic:
+		return
+	classic = on
+	_sea_underside.visible = not on
+	for k: int in _nodes:
+		_urgent[k] = true
+	for k: int in _running:
+		_urgent[k] = true
+
+
+func underwater(p: Vector3) -> bool:
+	var c := Vector3i(p.floor())
+	if id_at(c) != BlockDB.id_of("water"):
+		return false
+	return p.y - c.y < Mesher.WATER_TOP or id_at(c + Vector3i.UP) == BlockDB.id_of("water")
 
 
 # --- questions about the world -----------------------------------------------

@@ -33,6 +33,24 @@ static func load_world(file: String) -> Dictionary:
 	return d
 
 
+## Copies a saved world under a new name. Returns the new file id, or "" on failure.
+static func duplicate_world(file: String) -> String:
+	var d := load_world(file)
+	if d.is_empty():
+		return ""
+	var id := new_file_id()
+	while FileAccess.file_exists(DIR + "/%s.json" % id):
+		id = new_file_id()
+	d["file"] = id
+	d["name"] = (d.get("name", "My world") as String).left(23) + " (copy)"
+	d["saved"] = int(Time.get_unix_time_from_system())
+	if not _write(DIR + "/%s.json" % id, d):
+		return ""
+	_write(DIR + "/%s.info" % id, {"file": id, "name": d.name, "type": d.type, "saved": d.saved,
+		"blocks": (d.get("cells", []) as Array).size()})
+	return id
+
+
 static func delete_world(file: String) -> void:
 	wait()
 	for e: String in [".json", ".json.bak", ".info"]:

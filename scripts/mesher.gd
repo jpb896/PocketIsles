@@ -35,6 +35,23 @@ class Surface:
 		else:
 			idx.append_array([n, n + 1, n + 2, n, n + 2, n + 3])
 
+	## The same surface seen from the other side.
+	func reversed() -> Surface:
+		var out := Surface.new()
+		out.v = v
+		out.c = c
+		out.uv = uv
+		out.uv2 = uv2
+		for i in range(0, idx.size(), 3):
+			out.idx.append_array([idx[i], idx[i + 2], idx[i + 1]])
+		return out
+
+	## Adds the back of the quad just made, so water shows from inside too.
+	func back_face() -> void:
+		var n := idx.size()
+		for i: int in [n - 6, n - 3]:
+			idx.append_array([idx[i], idx[i + 2], idx[i + 1]])
+
 	func arrays() -> Array:
 		if idx.is_empty():
 			return []
@@ -51,6 +68,7 @@ class Surface:
 var solid := Surface.new()
 var clear := Surface.new()
 var lamps := PackedVector3Array()
+var classic := false
 
 
 static func setup() -> void:
@@ -115,7 +133,7 @@ func build(snap: PackedByteArray, rots: Dictionary, lamp_list: PackedVector3Arra
 				else:
 					var cell := base + (y | (x << 6) | (z << 14))
 					var shape: int = rots.get(cell, 0) & 3
-					if BlockDB.joins[id] != 0:
+					if BlockDB.joins[id] != 0 and not classic:
 						shape = BlockDB.shape(id, shape, func(o: Vector3i) -> Array:
 							return [snap[i + o.x * P + o.z * PP], rots.get(cell + (o.x << 6) + (o.z << 14), 0)])
 					model(solid, id, shape, Vector3(x, y, z))
@@ -192,6 +210,8 @@ func _water_side(f: int, at: Vector3, top: float) -> void:
 		clear.uv2.append(Vector2(BlockDB.tile[id * 6], 0))
 	clear.uv.append_array([Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1)])
 	clear.quad(false)
+	if not classic:
+		clear.back_face()
 
 
 ## Merges neighbouring water tops into big rectangles: open sea is one quad per chunk.
@@ -225,6 +245,8 @@ func _water_tops(mask: PackedByteArray, y: int) -> void:
 				clear.uv2.append(Vector2(layer, 0))
 			clear.uv.append_array([Vector2(0, 0), Vector2(w, 0), Vector2(w, h), Vector2(0, h)])
 			clear.quad(false)
+			if not classic:
+				clear.back_face()
 
 
 static func to_mesh(parts: Array, materials: Array) -> ArrayMesh:

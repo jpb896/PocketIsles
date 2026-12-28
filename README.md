@@ -41,6 +41,12 @@ Building stays unlimited: the counts are a record and do not go down. TNT does n
 Fences join to neighbouring fences and gates. Stairs, including roof stairs, turn inner and outer
 corners when two runs meet. Both follow the neighbouring blocks, so nothing extra is saved.
 
+## Seeds, copies and world settings
+
+Type a seed when creating a world, or leave it empty for a random one. In a world, open the menu and
+**World settings** to copy its seed, such as `Islands:482913`. **Copy** on the title screen duplicates a
+world, buildings and all. **Classic quirks** brings back 0.1.1's corners and underwater look for one world.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.

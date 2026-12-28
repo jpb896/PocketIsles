@@ -32,6 +32,7 @@ var _stick_base := Vector2(170, 590)
 var _stick_knob := Vector2.ZERO
 var _note := ""
 var _note_left := 0.0
+var _tinted := false
 
 
 func _ready() -> void:
@@ -335,6 +336,9 @@ func _process(dt: float) -> void:
 			else:
 				game.erase(game.center_ray(), held())
 	game.update_preview(held(), true)
+	if game.is_underwater() != _tinted:
+		_tinted = game.is_underwater()
+		queue_redraw()
 	if _note_left > 0.0:
 		_note_left -= dt
 		if _note_left <= 0.0:
@@ -346,6 +350,8 @@ func _process(dt: float) -> void:
 func _draw() -> void:
 	if not active:
 		return
+	if game.is_underwater():
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.32, 0.62, 0.22))
 	draw_circle(_stick_base, STICK, Color(PANEL, 0.35), true, -1, true)
 	draw_circle(_stick_base, STICK, Color(1, 1, 1, 0.35), false, 3.0, true)
 	draw_circle(_stick_base + _stick_knob, 34.0, Color(1, 1, 1, 0.6), true, -1, true)

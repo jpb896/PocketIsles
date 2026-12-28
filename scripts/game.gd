@@ -33,6 +33,8 @@ var _ghost: MeshInstance3D
 var _ghost_mat: ShaderMaterial
 var _line_mat: StandardMaterial3D
 var _ghost_item := -1
+var _underwater := false
+var _view := 96.0
 var _ghost_shape := 0
 var _bursts: Array[CPUParticles3D] = []
 var _next_burst := 0
@@ -44,7 +46,8 @@ const TIMES := [
 
 
 func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderMaterial, sounds: Sfx) -> void:
-	meta = {"file": data.file, "name": data.name, "type": int(data.type), "seed": int(data.seed)}
+	meta = {"file": data.file, "name": data.name, "type": int(data.type), "seed": int(data.seed),
+		"quirks": bool(data.get("quirks", false))}
 	sfx = sounds
 	_mats = block_mats
 	_mob_mat = mob_mat
@@ -54,6 +57,7 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 		if BlockDB.item_by_key.has(k):
 			mined[k] = int(saved_mined[k])
 	add_child(world)
+	world.classic = meta.quirks
 	world.setup(Terrain.generate(meta.type, meta.seed), _mats)
 	SaveManager.apply(data, world)
 	add_child(player)
@@ -110,23 +114,47 @@ func _first_animals() -> void:
 
 
 func set_view_distance(d: float) -> void:
+	_view = d
 	player.camera.far = d
-	for m in [_mats[0], _mats[1], _mob_mat, _ghost_mat]:
-		m.set_shader_parameter("fog_end", d)
 	_sky.scale = Vector3.ONE * d * 0.96
+	_apply_atmosphere()
 
 
 func set_time(i: int) -> void:
 	time_index = i
-	var t: Dictionary = TIMES[i]
+	_apply_atmosphere()
+
+
+func set_quirks(on: bool) -> void:
+	meta.quirks = on
+	world.set_classic(on)
+	player.unstick()
+	changed = true
+
+
+func is_underwater() -> bool:
+	return _underwater
+
+
+## Sky, daylight and fog, which close in and turn blue under water.
+func _apply_atmosphere() -> void:
+	var t: Dictionary = TIMES[time_index]
+	var fog := Color(t.fog)
+	var top := Color(t.top)
+	var fog_end := _view
+	if _underwater:
+		fog = Color("1f6fb0") * Color(t.day)
+		top = fog
+		fog_end = 26.0
 	for m in [_mats[0], _mats[1], _mob_mat, _ghost_mat]:
 		m.set_shader_parameter("day", Color(t.day))
-		m.set_shader_parameter("fog_color", Color(t.fog))
-	_sky_mat.set_shader_parameter("fog_color", Color(t.fog))
-	_sky_mat.set_shader_parameter("sky_top", Color(t.top))
-	_sky_mat.set_shader_parameter("cloud", Color(t.cloud))
-	_sky_mat.set_shader_parameter("orb", Color(t.orb))
-	_sky_mat.set_shader_parameter("stars", t.stars)
+		m.set_shader_parameter("fog_color", fog)
+		m.set_shader_parameter("fog_end", fog_end)
+	_sky_mat.set_shader_parameter("fog_color", fog)
+	_sky_mat.set_shader_parameter("sky_top", top)
+	_sky_mat.set_shader_parameter("cloud", fog if _underwater else Color(t.cloud))
+	_sky_mat.set_shader_parameter("orb", fog if _underwater else Color(t.orb))
+	_sky_mat.set_shader_parameter("stars", 0.0 if _underwater else t.stars)
 
 
 func _process(dt: float) -> void:
@@ -134,6 +162,10 @@ func _process(dt: float) -> void:
 	_sky.position = player.camera.position
 	_clouds.rotation.y += dt * 0.004
 	_run_fuses(dt)
+	var under := not world.classic and world.underwater(player.camera.position)
+	if under != _underwater:
+		_underwater = under
+		_apply_atmosphere()
 
 
 # --- player actions ----------------------------------------------------------

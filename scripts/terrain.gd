@@ -5,6 +5,30 @@ class_name Terrain
 const TYPES := ["Islands", "Flat", "Snowy peaks"]
 
 
+## The text players copy and share, for example "Islands:482913".
+static func seed_code(type: int, world_seed: int) -> String:
+	return "%s:%d" % [TYPES[type], world_seed]
+
+
+## Reads what was typed in the seed box: a code, a number, any words, or nothing
+## (random). Returns {type, seed}; type stays `fallback` unless a code names one.
+static func read_seed(text: String, fallback: int) -> Dictionary:
+	var type := fallback
+	var s := text.strip_edges()
+	var colon := s.rfind(":")
+	if colon >= 0:
+		for i in TYPES.size():
+			if TYPES[i].to_lower() == s.left(colon).strip_edges().to_lower():
+				type = i
+				s = s.substr(colon + 1).strip_edges()
+				break
+	if s == "":
+		return {"type": type, "seed": randi() % 1000000}
+	if s.is_valid_int() and s.length() <= 9:
+		return {"type": type, "seed": s.to_int()}
+	return {"type": type, "seed": s.hash() % 1000000000}
+
+
 static func generate(type: int, world_seed: int) -> PackedByteArray:
 	var W := World.W
 	var H := World.H

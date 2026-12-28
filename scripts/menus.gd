@@ -8,6 +8,7 @@ signal resume
 signal quit_to_title
 signal picked(key: String)
 signal setting_changed
+signal quirks_changed(on: bool)
 
 const VIEW := [64, 96, 128, 176]
 const RES := [50, 60, 70, 85, 100]
@@ -158,6 +159,11 @@ func show_title() -> void:
 		b.custom_minimum_size.y = 84
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.mouse_filter = MOUSE_FILTER_PASS
+		_button(row, "Copy", func() -> void:
+			if SaveManager.duplicate_world(w.file) == "":
+				show_message("Couldn't copy this world", "The save file can't be read or written.", show_title)
+			else:
+				show_title(), Color("44506b"))
 		_button(row, "Delete", func() -> void: _confirm_delete(w), Color("5a3a48"))
 	var bottom := HBoxContainer.new()
 	v.add_child(bottom)
@@ -190,13 +196,32 @@ func show_new_world() -> void:
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 		group.append(b)
 	paint.call()
+	_label(v, "Seed", 22, Color("b8c6e0"))
+	var seed_row := HBoxContainer.new()
+	v.add_child(seed_row)
+	var seed_edit := LineEdit.new()
+	seed_edit.name = "Seed"
+	seed_edit.placeholder_text = "Leave empty for a random world"
+	seed_edit.max_length = 40
+	seed_edit.custom_minimum_size.y = 60
+	seed_edit.size_flags_horizontal = SIZE_EXPAND_FILL
+	seed_row.add_child(seed_edit)
+	# a pasted code such as "Flat:123" also picks its landscape
+	var follow := func(text: String) -> void:
+		chosen[0] = Terrain.read_seed(text if ":" in text else "", chosen[0]).type
+		paint.call()
+	seed_edit.text_changed.connect(follow)
+	_button(seed_row, "Paste", func() -> void:
+		seed_edit.text = DisplayServer.clipboard_get().strip_edges().left(40)
+		follow.call(seed_edit.text), Color("44506b"))
 	var bottom := HBoxContainer.new()
 	v.add_child(bottom)
 	_button(bottom, "Back", show_title, Color("44506b"))
 	_button(bottom, "Create world", func() -> void:
 		var title := edit.text.strip_edges()
+		var picked_seed := Terrain.read_seed(seed_edit.text, chosen[0])
 		play_world.emit({"file": SaveManager.new_file_id(), "name": title if title else "My world",
-			"type": chosen[0], "seed": randi() % 1000000}), Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
+			"type": picked_seed.type, "seed": picked_seed.seed}), Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
 
 
 func _confirm_delete(w: Dictionary) -> void:
@@ -334,12 +359,41 @@ func _bag_hotbar(parent: Node) -> void:
 		show_bag(), Color("5a3a48")).name = "EmptyAll"
 
 
+func show_world_settings(world_name: String) -> void:
+	_open(Color(0, 0, 0, 0.4))
+	var v := _panel(720)
+	_label(v, "World settings", 34)
+	var meta: Dictionary = hud.game.meta
+	var code := Terrain.seed_code(meta.type, meta.seed)
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	_label(row, "Seed   " + code).size_flags_horizontal = SIZE_EXPAND_FILL
+	var copy := _button(row, "Copy seed", func() -> void: pass, Color("2f6fd6"))
+	copy.custom_minimum_size.x = 190
+	copy.pressed.connect(func() -> void:
+		DisplayServer.clipboard_set(code)
+		copy.text = "Copied")
+	_label(v, "The seed recreates the landscape, not what you've built.", 20, Color("b8c6e0"))
+	var quirks := HBoxContainer.new()
+	v.add_child(quirks)
+	_label(quirks, "Classic quirks").size_flags_horizontal = SIZE_EXPAND_FILL
+	var toggle := _button(quirks, "On" if meta.quirks else "Off", func() -> void: pass, Color("39435c"))
+	toggle.name = "Quirks"
+	toggle.custom_minimum_size = Vector2(190, 54)
+	toggle.pressed.connect(func() -> void:
+		quirks_changed.emit(not meta.quirks)
+		toggle.text = "On" if meta.quirks else "Off")
+	_label(v, "Brings back 0.1.1's unjoined corners and underwater look.", 20, Color("b8c6e0"))
+	_button(v, "Back", show_pause.bind(world_name))
+
+
 func show_pause(world_name: String) -> void:
 	_open(Color(0, 0, 0, 0.4))
 	var v := _panel(520)
 	_label(v, world_name, 34)
 	_button(v, "Keep building", func() -> void: resume.emit(), Color("2f9e5b"))
 	_button(v, "How to play", _show_help.bind(world_name), Color("44506b"))
+	_button(v, "World settings", show_world_settings.bind(world_name), Color("44506b"))
 	_button(v, "Settings", func() -> void: show_settings(show_pause.bind(world_name)), Color("44506b"))
 	_button(v, "Save and leave", func() -> void: quit_to_title.emit())
 

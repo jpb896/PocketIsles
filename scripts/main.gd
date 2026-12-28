@@ -59,6 +59,7 @@ func _ready() -> void:
 	menus.resume.connect(_resume)
 	menus.quit_to_title.connect(leave_world)
 	menus.setting_changed.connect(_apply_settings)
+	menus.quirks_changed.connect(func(on: bool) -> void: game.set_quirks(on))
 	menus.picked.connect(func(key: String) -> void:
 		hud.put_in_slot(key)
 		sfx.play("tap")
