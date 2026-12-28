@@ -1,0 +1,557 @@
+class_name Game
+extends Node3D
+## One running world: ties together blocks, player, animals, TNT and time of day.
+
+const REACH := 8.0
+const UNDO_LIMIT := 80
+const FUSE := 2.2
+
+signal message(text: String)
+
+var meta := {}
+var world := World.new()
+var player := Player.new()
+var mobs := Mobs.new()
+var sfx: Sfx
+var time_index := 0
+var spin := 0 ## extra quarter turns from the Rotate button
+var changed := false
+
+var _mats: Array[ShaderMaterial] = []
+var _mob_mat: ShaderMaterial
+var _sky_mat: ShaderMaterial
+var _sky: Node3D
+var _clouds: MeshInstance3D
+var _undo: Array = []
+var _primed: Array[Dictionary] = []
+var _tnt_mesh := {}
+var _outline: MeshInstance3D
+var _ghost: MeshInstance3D
+var _ghost_mat: ShaderMaterial
+var _line_mat: StandardMaterial3D
+var _ghost_item := -1
+var _bursts: Array[CPUParticles3D] = []
+var _next_burst := 0
+
+const TIMES := [
+	{"name": "Day", "day": "ffffff", "fog": "bfe3f7", "top": "3f8fe0", "cloud": "ffffff", "orb": "fff3b8", "stars": 0.0},
+	{"name": "Sunset", "day": "ffc79c", "fog": "ffb98a", "top": "6a5fb5", "cloud": "ffd9c4", "orb": "ff8f4a", "stars": 0.0},
+	{"name": "Night", "day": "5a6b9c", "fog": "1c2747", "top": "0a1026", "cloud": "39466e", "orb": "eef2ff", "stars": 1.0}]
+
+
+func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderMaterial, sounds: Sfx) -> void:
+	meta = {"file": data.file, "name": data.name, "type": int(data.type), "seed": int(data.seed)}
+	sfx = sounds
+	_mats = block_mats
+	_mob_mat = mob_mat
+	var fresh := not data.has("cells")
+	add_child(world)
+	world.setup(Terrain.generate(meta.type, meta.seed), _mats)
+	SaveManager.apply(data, world)
+	add_child(player)
+	player.setup(world)
+	player.bounced.connect(func() -> void: sfx.play("boing"))
+	add_child(mobs)
+	mobs.setup(world, _mob_mat)
+	_build_sky()
+	_build_preview()
+	_build_bursts()
+	if fresh:
+		player.pos = Vector3(128.5, world.ground_below(Vector3(128.5, World.H - 1, 128.5), World.H) + 0.01, 128.5)
+		player.unstick()
+		_first_animals()
+		changed = true
+	else:
+		var p: Dictionary = data.get("player", {})
+		player.pos = Vector3(p.get("x", 128.5), p.get("y", 40.0), p.get("z", 128.5))
+		player.yaw = p.get("yaw", 0.0)
+		player.pitch = p.get("pitch", -0.2)
+		player.flying = p.get("fly", false)
+		player.third_person = p.get("third", false)
+		player.unstick()
+		mobs.load_data(data.get("mobs", []))
+		time_index = int(data.get("time", 0)) % TIMES.size()
+	world.focus = player.pos
+	set_time(time_index)
+
+
+func save_data(hotbar: Array, slot: int) -> Dictionary:
+	var d := meta.duplicate()
+	d["player"] = {"x": player.pos.x, "y": player.pos.y, "z": player.pos.z, "yaw": player.yaw, "pitch": player.pitch,
+		"fly": player.flying, "third": player.third_person}
+	d["mobs"] = mobs.save_data()
+	d["time"] = time_index
+	d["hotbar"] = hotbar
+	d["slot"] = slot
+	return d
+
+
+func _first_animals() -> void:
+	var kinds := ["sheep", "sheep", "cow", "pig", "chicken", "chicken", "bunny", "dog", "cat"]
+	if meta.type == 2:
+		kinds = ["penguin", "penguin", "penguin", "bunny", "sheep", "dog"]
+	for k: String in kinds:
+		for attempt in 12:
+			var x := 128.5 + randi_range(-16, 16)
+			var z := 128.5 + randi_range(-16, 16)
+			var y := world.ground_below(Vector3(x, World.H - 1, z), World.H)
+			if y > World.SEA + 1 and y < World.SEA + 14 and not world.in_water(Vector3(x, y + 0.2, z)):
+				mobs.spawn(k, Vector3(x, y, z))
+				break
+
+
+func set_view_distance(d: float) -> void:
+	player.camera.far = d
+	for m in [_mats[0], _mats[1], _mob_mat, _ghost_mat]:
+		m.set_shader_parameter("fog_end", d)
+	_sky.scale = Vector3.ONE * d * 0.96
+
+
+func set_time(i: int) -> void:
+	time_index = i
+	var t: Dictionary = TIMES[i]
+	for m in [_mats[0], _mats[1], _mob_mat, _ghost_mat]:
+		m.set_shader_parameter("day", Color(t.day))
+		m.set_shader_parameter("fog_color", Color(t.fog))
+	_sky_mat.set_shader_parameter("fog_color", Color(t.fog))
+	_sky_mat.set_shader_parameter("sky_top", Color(t.top))
+	_sky_mat.set_shader_parameter("cloud", Color(t.cloud))
+	_sky_mat.set_shader_parameter("orb", Color(t.orb))
+	_sky_mat.set_shader_parameter("stars", t.stars)
+
+
+func _process(dt: float) -> void:
+	mobs.avatar = player.avatar_state(dt)
+	_sky.position = player.camera.position
+	_clouds.rotation.y += dt * 0.004
+	_run_fuses(dt)
+
+
+# --- player actions ----------------------------------------------------------
+
+func center_ray() -> Array:
+	var cam := player.camera
+	var dir := -cam.global_basis.z
+	return [cam.position, dir]
+
+
+func screen_ray(p: Vector2) -> Array:
+	return [player.camera.position, player.camera.project_ray_normal(p)]
+
+
+func aim(ray: Array, water := false) -> Dictionary:
+	var extra := 0.0
+	var from: Vector3 = ray[0]
+	if player.third_person:
+		# start level with the player so nothing behind them is picked
+		extra = maxf(0.0, (player.pos + Vector3(0, 1.4, 0) - from).dot(ray[1]) - 0.5)
+	return world.raycast(from + ray[1] * extra, ray[1], REACH, water)
+
+
+func rotation_for(_item: Dictionary) -> int:
+	return posmod(roundi(player.yaw / (PI * 0.5)) + spin, 4)
+
+
+func place(item: Dictionary, ray: Array) -> bool:
+	if item.is_empty():
+		return false
+	var hit := aim(ray)
+	if hit.is_empty():
+		return false
+	var spot: Vector3i = hit.spot
+	if item.type == "mob":
+		if not World.inside(spot):
+			return false
+		var at := Vector3(spot) + Vector3(0.5, 0.02, 0.5)
+		if not mobs.spawn(item.key.trim_prefix("mob_"), at, player.yaw):
+			message.emit("That's the limit of %d creatures in one world" % Mobs.MAX_MOBS)
+			return false
+		_after_place("pop")
+		return true
+	if item.type == "tree":
+		return _plant(item, spot)
+	var rot := rotation_for(item)
+	if not world.can_place(spot, item.id, rot):
+		if spot.y >= World.H:
+			message.emit("This is the height limit")
+		return false
+	if not _clear_of_player(spot, item.id, rot):
+		return false
+	var batch := []
+	world.place(spot, item.id, rot, batch)
+	_remember(batch)
+	_after_place("place")
+	return true
+
+
+func _clear_of_player(spot: Vector3i, id: int, rot: int) -> bool:
+	var b: PackedFloat32Array = BlockDB.solids[id][rot]
+	for k in range(0, b.size(), 6):
+		if player.body_overlaps(Vector3(spot) + Vector3(b[k], b[k + 1], b[k + 2]), Vector3(spot) + Vector3(b[k + 3], b[k + 4], b[k + 5])):
+			return false
+	return true
+
+
+func _plant(item: Dictionary, spot: Vector3i) -> bool:
+	if not World.inside(spot) or player.body_overlaps(Vector3(spot), Vector3(spot) + Vector3(1, 6, 1)):
+		return false
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var batch := []
+	for c: Array in Terrain.tree(item.key.trim_prefix("tree_"), rng):
+		var p: Vector3i = spot + c[0]
+		if World.inside(p) and BlockDB.replaceable[world.id_at(p)] and _clear_of_player(p, c[1], 0):
+			world.write(World.at(p.x, p.y, p.z), c[1], batch)
+	if batch.is_empty():
+		return false
+	_remember(batch)
+	_after_place("place")
+	return true
+
+
+func _after_place(sound: String) -> void:
+	sfx.play(sound, randf_range(0.9, 1.1))
+	changed = true
+
+
+func erase(ray: Array, item: Dictionary) -> bool:
+	var water: bool = item.get("key", "") == "water"
+	var hit := aim(ray, water)
+	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
+	if i >= 0:
+		burst(mobs.list[i].pos + Vector3(0, 0.5, 0), Color.WHITE, 10)
+		mobs.list.remove_at(i)
+		sfx.play("pop")
+		changed = true
+		return true
+	if hit.is_empty() or hit.cell.y == 0:
+		return false
+	var batch := []
+	burst(Vector3(hit.cell) + Vector3(0.5, 0.5, 0.5), _color_of(hit.id), 8)
+	world.remove(hit.cell, batch)
+	_remember(batch)
+	sfx.play("break", randf_range(0.9, 1.15))
+	changed = true
+	return true
+
+
+func _color_of(id: int) -> Color:
+	if BlockDB.kind[id] == BlockDB.MODEL:
+		var b: Array = BlockDB.models[id][0][0]
+		return b[2] * _tile_color(b[3])
+	return BlockDB.tint[id] * _tile_color(BlockDB.tile[id * 6])
+
+
+func _tile_color(layer: int) -> Color:
+	var c := TileFactory._pixel(TileFactory.NAMES[layer], 6, 9, 0.5, 0.4)
+	c.a = 1.0
+	return c
+
+
+## Doors, lamps, seats, TNT, pets... Returns false if there was nothing to use.
+func use(ray: Array) -> bool:
+	var hit := aim(ray)
+	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
+	if i >= 0:
+		burst(mobs.pet(i), Color("ff6b8a"), 6)
+		sfx.play("pop", 1.3)
+		return true
+	if hit.is_empty():
+		return false
+	var c: Vector3i = hit.cell
+	var action := BlockDB.use[hit.id]
+	if action.begins_with("swap:"):
+		world.swap(c, BlockDB.id_of(action.trim_prefix("swap:")))
+		player.unstick()
+		sfx.play("door")
+		changed = true
+		return true
+	match action:
+		"tnt":
+			var batch := []
+			_remember(batch)
+			ignite(c, batch, FUSE)
+			return true
+		"sit":
+			var b: PackedFloat32Array = BlockDB.solids[hit.id][world.rot_at(c)]
+			player.sit(Vector3(c.x + 0.5, c.y + b[4], c.z + 0.5), world.rot_at(c) * PI * 0.5 + PI)
+			return true
+		"sleep":
+			set_time(0 if time_index > 0 else 2)
+			message.emit("Good morning!" if time_index == 0 else "Night has fallen")
+			changed = true
+			return true
+		"music":
+			sfx.tune()
+			burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color("b98cff"), 8)
+			return true
+		"confetti":
+			for col: String in ["ff5a5a", "ffd84a", "4dd68a", "4aa8ff", "d98cff"]:
+				burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color(col), 12)
+			sfx.play("pop")
+			sfx.tune()
+			return true
+	return false
+
+
+# --- undo --------------------------------------------------------------------
+
+func _remember(batch: Array) -> void:
+	_undo.append(batch)
+	if _undo.size() > UNDO_LIMIT:
+		_undo.pop_front()
+
+
+func undo() -> bool:
+	if world.busy_writing():
+		return false
+	if _undo.is_empty():
+		message.emit("Nothing to undo")
+		return false
+	var batch: Array = _undo.pop_back()
+	for k in range(_primed.size() - 1, -1, -1): # also puts out fuses lit by that step
+		if is_same(_primed[k].batch, batch):
+			_primed[k].node.queue_free()
+			_primed.remove_at(k)
+	world.queue_restore(batch)
+	if batch.size() < 400:
+		world.finish_writes()
+	player.unstick()
+	sfx.play("tap")
+	changed = true
+	return true
+
+
+# --- TNT ---------------------------------------------------------------------
+
+func ignite(c: Vector3i, batch: Array, fuse: float) -> void:
+	var id := world.id_at(c)
+	if BlockDB.use[id] != "tnt":
+		return
+	if not _tnt_mesh.has(id):
+		var m := Mesher.new()
+		m.block(id, Vector3(-0.5, -0.5, -0.5))
+		_tnt_mesh[id] = Mesher.to_mesh([m.solid.arrays(), []], _mats)
+	world.write(World.at(c.x, c.y, c.z), 0, batch)
+	var node := MeshInstance3D.new()
+	node.mesh = _tnt_mesh[id]
+	node.position = Vector3(c) + Vector3(0.5, 0.5, 0.5)
+	add_child(node)
+	_primed.append({"cell": c, "left": fuse, "power": 7 if BlockDB.keys[id] == "mega_tnt" else 4, "node": node, "batch": batch})
+	if fuse > 1.0:
+		sfx.play("fuse")
+	changed = true
+
+
+func _run_fuses(dt: float) -> void:
+	var boomed := false
+	for k in range(_primed.size() - 1, -1, -1):
+		var p := _primed[k]
+		p.left -= dt
+		p.node.scale = Vector3.ONE * (1.02 + 0.08 * absf(sin(p.left * 9.0)))
+		# one explosion per frame, and never while the last crater is still being dug
+		if p.left <= 0.0 and not boomed and not world.busy_writing():
+			boomed = true
+			_primed.remove_at(k)
+			p.node.queue_free()
+			_explode(p)
+
+
+func _explode(p: Dictionary) -> void:
+	var r: int = p.power
+	var c: Vector3i = p.cell
+	var found: Array = []
+	for z in range(-r, r + 1):
+		for y in range(-r, r + 1):
+			for x in range(-r, r + 1):
+				var d := Vector3(x, y, z).length()
+				if d > r or d > r - 1.2 and randf() < 0.45:
+					continue
+				var q := c + Vector3i(x, y, z)
+				if q.y < 1 or not World.inside(q):
+					continue
+				var id := world.id_at(q)
+				if id == 0 or BlockDB.kind[id] == BlockDB.WATER:
+					continue
+				if BlockDB.use[id] == "tnt":
+					ignite(q, p.batch, randf_range(0.15, 0.6))
+				else:
+					found.append([d, q])
+	# outside first, so the sea can flow inwards
+	found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var cells: Array[Vector3i] = []
+	for f: Array in found:
+		cells.append(f[1])
+	world.queue_removal(cells, p.batch)
+	var at := Vector3(c) + Vector3(0.5, 0.5, 0.5)
+	burst(at, Color("ffb347"), 24, r * 2.2)
+	burst(at, Color("6b6b70"), 24, r * 1.6)
+	sfx.play("boom", 0.75 if r > 5 else 1.0)
+	mobs.blast(at, r)
+	var away := player.pos + Vector3(0, 1, 0) - at
+	if away.length() < r * 2.0:
+		player.shake = 1.0
+		if not player.flying:
+			player.seated = false
+			player.vel += away.normalized() * (r * 2.0 - away.length()) * 2.0 + Vector3(0, 5, 0)
+	else:
+		player.shake = maxf(player.shake, clampf(1.0 - away.length() / 50.0, 0.0, 0.6))
+
+
+# --- visuals -----------------------------------------------------------------
+
+func _build_bursts() -> void:
+	var cube := BoxMesh.new()
+	cube.size = Vector3.ONE * 0.16
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	cube.material = mat
+	for i in 8:
+		var p := CPUParticles3D.new()
+		p.mesh = cube
+		p.emitting = false
+		p.one_shot = true
+		p.explosiveness = 1.0
+		p.lifetime = 0.7
+		p.direction = Vector3.UP
+		p.spread = 180.0
+		p.gravity = Vector3(0, -14, 0)
+		p.scale_amount_min = 0.5
+		p.scale_amount_max = 1.2
+		add_child(p)
+		_bursts.append(p)
+
+
+func burst(at: Vector3, color: Color, amount: int, force := 3.5) -> void:
+	var p := _bursts[_next_burst]
+	_next_burst = (_next_burst + 1) % _bursts.size()
+	if p.amount != amount:
+		p.amount = amount
+	p.position = at
+	p.color = color
+	p.initial_velocity_min = force * 0.4
+	p.initial_velocity_max = force
+	p.restart()
+	p.emitting = true
+
+
+func _build_preview() -> void:
+	_line_mat = StandardMaterial3D.new()
+	_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var m := Mesher.new()
+	# a wire cube made of thin bars, so it stays visible at any resolution
+	var t := 0.018
+	for a in 3:
+		for u in 2:
+			for v in 2:
+				var lo := Vector3(-t, -t, -t)
+				var hi := Vector3(t, t, t)
+				hi[a] += 1.0
+				lo[(a + 1) % 3] += u
+				hi[(a + 1) % 3] += u
+				lo[(a + 2) % 3] += v
+				hi[(a + 2) % 3] += v
+				for f in 6:
+					for k in 4:
+						m.solid.v.append(lo + Mesher.CORNERS[f][k] * (hi - lo))
+						m.solid.c.append(Color.WHITE)
+						m.solid.uv.append(Vector2.ZERO)
+						m.solid.uv2.append(Vector2.ZERO)
+					m.solid.quad(false)
+	_outline = MeshInstance3D.new()
+	_outline.mesh = Mesher.to_mesh([m.solid.arrays()], [_line_mat])
+	_outline.visible = false
+	add_child(_outline)
+	_ghost_mat = _mats[1].duplicate()
+	_ghost_mat.set_shader_parameter("ghost", Color(1, 1, 1, 0.55))
+	_ghost = MeshInstance3D.new()
+	_ghost.visible = false
+	add_child(_ghost)
+
+
+## Shows where the held item would go: see-through copy plus an outline that is
+## white when it fits and red when it does not.
+func update_preview(item: Dictionary, show: bool) -> void:
+	var hit := aim(center_ray()) if show and not item.is_empty() else {}
+	_outline.visible = not hit.is_empty()
+	_ghost.visible = _outline.visible
+	if hit.is_empty():
+		return
+	if _ghost_item != item.index:
+		_ghost_item = item.index
+		if item.type == "block":
+			var m := Mesher.new()
+			m.block(item.id, Vector3(-0.5, 0, -0.5))
+			_ghost.mesh = Mesher.to_mesh([m.solid.arrays(), m.clear.arrays()], [_ghost_mat, _ghost_mat])
+		else:
+			_ghost.mesh = null
+	var spot: Vector3i = hit.spot
+	var rot := rotation_for(item) if item.type == "block" else 0
+	var ok := World.inside(spot)
+	var box := AABB(Vector3.ZERO, Vector3.ONE)
+	if item.type == "block":
+		ok = world.can_place(spot, item.id, rot) and _clear_of_player(spot, item.id, rot)
+		var turn := rot if BlockDB.kind[item.id] == BlockDB.MODEL else 0
+		_ghost.transform = Transform3D(Basis(Vector3.UP, turn * PI * 0.5), Vector3(spot) + Vector3(0.5, 0, 0.5))
+		box = BlockDB.bounds[item.id][turn]
+	elif item.type == "tree":
+		box.size.y = 5.0
+	_outline.transform = Transform3D(Basis.from_scale(box.size), Vector3(spot) + box.position)
+	_line_mat.albedo_color = Color.WHITE if ok else Color("ff4038")
+	_ghost_mat.set_shader_parameter("ghost", Color(1, 1, 1, 0.55) if ok else Color(1, 0.35, 0.3, 0.45))
+
+
+func _build_sky() -> void:
+	_sky_mat = ShaderMaterial.new()
+	_sky_mat.shader = load("res://shaders/sky.gdshader")
+	_sky = Node3D.new()
+	add_child(_sky)
+	var dome := Mesher.Surface.new()
+	var rings := [-0.35, 0.0, 0.12, 0.28, 0.5, 0.8, 1.2, PI * 0.5]
+	for r in rings.size() - 1:
+		for s in 20:
+			for c: Array in [[r + 1, s], [r + 1, s + 1], [r, s + 1], [r, s]]:
+				var a: float = c[1] * TAU / 20.0
+				var e: float = rings[c[0]]
+				dome.v.append(Vector3(cos(a) * cos(e), sin(e), sin(a) * cos(e)))
+				dome.uv2.append(Vector2.ZERO)
+				dome.uv.append(Vector2.ZERO)
+				dome.c.append(Color.WHITE)
+			dome.quad(false)
+	_sky.add_child(_sky_part(dome))
+	var fluff := Mesher.Surface.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	for i in 22:
+		var a := rng.randf() * TAU
+		var e := rng.randf_range(0.22, 0.85)
+		for j in 3:
+			_sky_quad(fluff, a + rng.randf_range(-0.09, 0.09), e + rng.randf_range(-0.02, 0.02), rng.randf_range(0.07, 0.15), rng.randf_range(0.02, 0.035), 1.0, 0.97 - j * 0.002)
+	_clouds = _sky_part(fluff)
+	_sky.add_child(_clouds)
+	var lights := Mesher.Surface.new()
+	_sky_quad(lights, 0.9, 0.62, 0.06, 0.06, 2.0, 0.985)
+	for i in 90:
+		var size := rng.randf_range(0.004, 0.008)
+		_sky_quad(lights, rng.randf() * TAU, rng.randf_range(0.1, 1.45), size, size, 3.0, 0.98)
+	_sky.add_child(_sky_part(lights))
+
+
+func _sky_part(s: Mesher.Surface) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.mesh = Mesher.to_mesh([s.arrays()], [_sky_mat])
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+func _sky_quad(s: Mesher.Surface, a: float, e: float, w: float, h: float, code: float, radius: float) -> void:
+	var out := Vector3(cos(a) * cos(e), sin(e), sin(a) * cos(e))
+	var right := out.cross(Vector3.UP).normalized()
+	var up := right.cross(out).normalized()
+	for c: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		s.v.append((out + right * c.x * w + up * c.y * h) * radius)
+		s.uv.append(Vector2.ZERO)
+		s.uv2.append(Vector2(code, 0))
+		s.c.append(Color.WHITE)
+	s.quad(false)

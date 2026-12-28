@@ -1,0 +1,183 @@
+extends Node
+## Starting point: loads settings, shows menus, opens and closes worlds.
+
+const AUTOSAVE := 45.0
+
+var menus: Menus
+var hud: Hud
+var sfx: Sfx
+var game: Game
+var stats: Label
+
+var _mats: Array[ShaderMaterial] = []
+var _mob_mat: ShaderMaterial
+var _save_in := AUTOSAVE
+var _stat_in := 0.0
+var _scale := 0.7
+var _slow_for := 0.0
+var _loading := false
+
+
+func _ready() -> void:
+	randomize()
+	BlockDB.setup()
+	Mesher.setup()
+	var tiles := TileFactory.build()
+	for path: String in ["res://shaders/block.gdshader", "res://shaders/block_blend.gdshader"]:
+		var m := ShaderMaterial.new()
+		m.shader = load(path)
+		m.set_shader_parameter("tiles", tiles)
+		_mats.append(m)
+	_mats[1].set_shader_parameter("water_layer", float(TileFactory.layer("water")))
+	_mob_mat = ShaderMaterial.new()
+	_mob_mat.shader = load("res://shaders/mob.gdshader")
+	sfx = Sfx.new()
+	add_child(sfx)
+	var baker := IconBaker.new()
+	add_child(baker)
+	await baker.bake(_mats, _mob_mat)
+	baker.queue_free()
+
+	var ui := CanvasLayer.new()
+	add_child(ui)
+	hud = Hud.new()
+	hud.visible = false
+	ui.add_child(hud)
+	stats = Label.new()
+	stats.position = Vector2(112, 40)
+	stats.add_theme_font_size_override("font_size", 18)
+	stats.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.7))
+	stats.add_theme_constant_override("outline_size", 5)
+	stats.visible = false
+	ui.add_child(stats)
+	menus = Menus.new()
+	ui.add_child(menus)
+	menus.settings.merge(SaveManager.load_settings(), true)
+	menus.play_world.connect(open_world)
+	menus.delete_world.connect(SaveManager.delete_world)
+	menus.resume.connect(_resume)
+	menus.quit_to_title.connect(leave_world)
+	menus.setting_changed.connect(_apply_settings)
+	menus.picked.connect(func(key: String) -> void:
+		hud.put_in_slot(key)
+		sfx.play("tap")
+		_resume())
+	hud.open_bag.connect(func() -> void:
+		hud.set_active(false)
+		menus.show_bag())
+	hud.open_menu.connect(_pause)
+	_apply_settings()
+	menus.show_title()
+
+
+func open_world(data: Dictionary) -> void:
+	if _loading:
+		return
+	_loading = true
+	var bar := menus.show_loading(data.name)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	game = Game.new()
+	add_child(game)
+	game.setup(data, _mats, _mob_mat, sfx)
+	game.player.set_process(false)
+	game.mobs.set_process(false)
+	_apply_settings()
+	while game.world.ready_ratio < 1.0:
+		bar.value = game.world.ready_ratio
+		await get_tree().process_frame
+	game.player.set_process(true)
+	game.mobs.set_process(true)
+	menus.close()
+	hud.start(game, data.get("hotbar", []), int(data.get("slot", 0)))
+	_save_in = AUTOSAVE
+	_loading = false
+	_apply_settings()
+
+
+func leave_world() -> void:
+	save()
+	hud.set_active(false)
+	hud.game = null
+	stats.visible = false
+	game.world.shutdown()
+	game.queue_free()
+	game = null
+	SaveManager.wait()
+	menus.show_title()
+
+
+func save(now := false) -> void:
+	if game and not _loading:
+		SaveManager.save_world(game.save_data(hud.hotbar, hud.slot), game.world, now)
+		game.changed = false
+		_save_in = AUTOSAVE
+
+
+func _pause() -> void:
+	hud.set_active(false)
+	menus.show_pause(game.meta.name)
+
+
+func _resume() -> void:
+	menus.close()
+	hud.set_active(true)
+
+
+func _apply_settings() -> void:
+	var s := menus.settings
+	_scale = s.res / 100.0
+	get_viewport().scaling_3d_scale = _scale
+	sfx.enabled = s.sound
+	hud.sensitivity = s.sens
+	stats.visible = s.stats and game != null
+	if game:
+		game.set_view_distance(s.view)
+		game.player.auto_jump = s.auto_jump
+	SaveManager.save_settings(s)
+
+
+func _process(dt: float) -> void:
+	if game == null or _loading:
+		return
+	_save_in -= dt
+	if _save_in <= 0.0:
+		_save_in = AUTOSAVE
+		if game.changed:
+			save()
+	_stat_in -= dt
+	if _stat_in > 0.0:
+		return
+	_stat_in = 0.5
+	var fps := Engine.get_frames_per_second()
+	if stats.visible:
+		stats.text = "%d FPS   %d draw calls   %dk triangles   %d%% res   %d MB" % [fps,
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+			RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME) / 1000,
+			roundi(get_viewport().scaling_3d_scale * 100.0),
+			(OS.get_static_memory_usage() + RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / 1048576]
+	if menus.settings.auto_res:
+		_slow_for = _slow_for + 0.5 if fps < 56.0 else 0.0
+		if _slow_for >= 2.0 and _scale > 0.5:
+			_slow_for = 0.0
+			_scale = maxf(0.5, _scale - 0.05)
+			get_viewport().scaling_3d_scale = _scale
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
+			save(true)
+		NOTIFICATION_WM_GO_BACK_REQUEST:
+			_back()
+
+
+func _back() -> void:
+	if _loading or menus == null:
+		return
+	if game == null:
+		get_tree().quit()
+	elif menus.is_open():
+		_resume()
+	else:
+		_pause()

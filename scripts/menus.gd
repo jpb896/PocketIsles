@@ -1,0 +1,335 @@
+class_name Menus
+extends Control
+## Title screen, inventory, pause menu and settings.
+
+signal play_world(data: Dictionary)
+signal delete_world(file: String)
+signal resume
+signal quit_to_title
+signal picked(key: String)
+signal setting_changed
+
+const VIEW := [64, 96, 128, 176]
+const RES := [50, 60, 70, 85, 100]
+
+var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true}
+var category: String = BlockDB.CATEGORIES[0]
+
+var _screen: Control
+var _after_settings := Callable()
+
+
+func _ready() -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	mouse_filter = MOUSE_FILTER_IGNORE
+	theme = _make_theme()
+
+
+static func box(col: Color, radius := 16, pad := 14) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = col
+	s.set_corner_radius_all(radius)
+	s.set_content_margin_all(pad)
+	return s
+
+
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font_size = 24
+	t.set_stylebox("normal", "Button", box(Color("2f6fd6")))
+	t.set_stylebox("hover", "Button", box(Color("3a7ce6")))
+	t.set_stylebox("pressed", "Button", box(Color("2458b0")))
+	t.set_stylebox("disabled", "Button", box(Color("4a5266")))
+	t.set_stylebox("focus", "Button", StyleBoxEmpty.new())
+	t.set_stylebox("panel", "PanelContainer", box(Color(0.1, 0.13, 0.21, 0.97), 24, 24))
+	t.set_stylebox("normal", "LineEdit", box(Color("1c2436"), 14))
+	t.set_stylebox("focus", "LineEdit", box(Color("26314a"), 14))
+	t.set_constant("separation", "VBoxContainer", 12)
+	t.set_constant("separation", "HBoxContainer", 12)
+	return t
+
+
+func is_open() -> bool:
+	return _screen != null
+
+
+func close() -> void:
+	if _screen:
+		_screen.queue_free()
+		_screen = null
+
+
+func _open(shade: Color) -> Control:
+	close()
+	_screen = ColorRect.new()
+	_screen.color = shade
+	_screen.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	add_child(_screen)
+	return _screen
+
+
+func _panel(width: float, height := 0.0) -> VBoxContainer:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_screen.add_child(center)
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(width, height)
+	center.add_child(p)
+	var v := VBoxContainer.new()
+	p.add_child(v)
+	return v
+
+
+func _button(parent: Node, text: String, action: Callable, color := Color.TRANSPARENT) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.custom_minimum_size.y = 60
+	b.focus_mode = FOCUS_NONE
+	if color.a > 0.0:
+		b.add_theme_stylebox_override("normal", box(color))
+		b.add_theme_stylebox_override("hover", box(color.lightened(0.08)))
+		b.add_theme_stylebox_override("pressed", box(color.darkened(0.15)))
+	b.pressed.connect(action)
+	parent.add_child(b)
+	return b
+
+
+func _label(parent: Node, text: String, font_size := 24, color := Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", font_size)
+	l.add_theme_color_override("font_color", color)
+	parent.add_child(l)
+	return l
+
+
+# --- title -------------------------------------------------------------------
+
+func show_title() -> void:
+	_open(Color("5cb0ea"))
+	var g := Gradient.new()
+	g.set_color(0, Color("3f8fe0"))
+	g.set_color(1, Color("c9ecfa"))
+	var gt := GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill_to = Vector2(0, 1)
+	gt.width = 8
+	gt.height = 256
+	var bg := TextureRect.new()
+	bg.texture = gt
+	bg.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	_screen.add_child(bg)
+	var decor := ["tree_oak", "mob_sheep", "tnt", "sofa", "mob_cat", "tree_cherry"]
+	var spots := [Vector2(0.09, 0.62), Vector2(0.14, 0.27), Vector2(0.05, 0.88), Vector2(0.93, 0.8), Vector2(0.87, 0.26), Vector2(0.92, 0.52)]
+	for i in decor.size():
+		var t := TextureRect.new()
+		t.texture = IconBaker.icon(BlockDB.item_by_key[decor[i]].index)
+		t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		t.size = Vector2(150, 150)
+		t.set_anchors_preset(PRESET_TOP_LEFT)
+		t.position = get_viewport_rect().size * spots[i] - Vector2(75, 75)
+		_screen.add_child(t)
+	var v := _panel(760, 600)
+	var title := _label(v, "Pocket Isles", 52)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = SIZE_EXPAND_FILL
+	scroll.add_child(rows)
+	var worlds := SaveManager.list_worlds()
+	if worlds.is_empty():
+		_label(rows, "No worlds yet. Create one to start building.", 24, Color("b8c6e0"))
+	for w in worlds:
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var b := _button(row, "%s\n%s, %s changes" % [w.name, Terrain.TYPES[int(w.type)], int(w.get("blocks", 0))], func() -> void:
+			var d := SaveManager.load_world(w.file)
+			if d.is_empty():
+				show_message("Couldn't open this world", "The save file can't be read.", show_title)
+			else:
+				play_world.emit(d))
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 84
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.mouse_filter = MOUSE_FILTER_PASS
+		_button(row, "Delete", func() -> void: _confirm_delete(w), Color("5a3a48"))
+	var bottom := HBoxContainer.new()
+	v.add_child(bottom)
+	_button(bottom, "New world", show_new_world, Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(bottom, "Settings", func() -> void: show_settings(show_title), Color("44506b"))
+
+
+func show_new_world() -> void:
+	_open(Color("3f8fe0"))
+	var v := _panel(720)
+	_label(v, "New world", 36)
+	var edit := LineEdit.new()
+	edit.text = "My world %d" % (SaveManager.list_worlds().size() + 1)
+	edit.max_length = 30
+	edit.custom_minimum_size.y = 60
+	edit.select_all_on_focus = true
+	v.add_child(edit)
+	_label(v, "Landscape", 22, Color("b8c6e0"))
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	var chosen := [0]
+	var group := []
+	var paint := func() -> void:
+		for i in group.size():
+			group[i].add_theme_stylebox_override("normal", box(Color("2f6fd6") if i == chosen[0] else Color("39435c")))
+	for i in Terrain.TYPES.size():
+		var b := _button(row, Terrain.TYPES[i], func() -> void:
+			chosen[0] = i
+			paint.call())
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		group.append(b)
+	paint.call()
+	var bottom := HBoxContainer.new()
+	v.add_child(bottom)
+	_button(bottom, "Back", show_title, Color("44506b"))
+	_button(bottom, "Create world", func() -> void:
+		var title := edit.text.strip_edges()
+		play_world.emit({"file": SaveManager.new_file_id(), "name": title if title else "My world",
+			"type": chosen[0], "seed": randi() % 1000000}), Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
+
+
+func _confirm_delete(w: Dictionary) -> void:
+	_open(Color("3f8fe0"))
+	var v := _panel(620)
+	_label(v, "Delete \"%s\"?" % w.name, 32)
+	_label(v, "This can't be undone.", 24, Color("b8c6e0"))
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	_button(row, "Keep it", show_title, Color("44506b")).size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(row, "Delete world", func() -> void:
+		delete_world.emit(w.file)
+		show_title(), Color("c0433c")).size_flags_horizontal = SIZE_EXPAND_FILL
+
+
+func show_message(title: String, text: String, next: Callable) -> void:
+	_open(Color("3f8fe0"))
+	var v := _panel(620)
+	_label(v, title, 32)
+	_label(v, text, 24, Color("b8c6e0"))
+	_button(v, "OK", next)
+
+
+func show_loading(world_name: String) -> ProgressBar:
+	_open(Color("3f8fe0"))
+	var v := _panel(560)
+	_label(v, world_name, 32)
+	var bar := ProgressBar.new()
+	bar.max_value = 1.0
+	bar.step = 0.001
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 24
+	bar.add_theme_stylebox_override("background", box(Color("1c2436"), 12, 0))
+	bar.add_theme_stylebox_override("fill", box(Color("4fd07f"), 12, 0))
+	v.add_child(bar)
+	return bar
+
+
+# --- in game -----------------------------------------------------------------
+
+func show_bag() -> void:
+	_open(Color(0, 0, 0, 0.35))
+	var v := _panel(1080, 640)
+	var tabs := HBoxContainer.new()
+	v.add_child(tabs)
+	for c: String in BlockDB.CATEGORIES:
+		var b := _button(tabs, c, func() -> void:
+			category = c
+			show_bag(), Color("2f6fd6") if c == category else Color("39435c"))
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(tabs, "Close", func() -> void: resume.emit(), Color("5a3a48"))
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.scroll_deadzone = 12
+	v.add_child(scroll)
+	var grid := GridContainer.new()
+	grid.columns = 8
+	grid.size_flags_horizontal = SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	scroll.add_child(grid)
+	for it in BlockDB.items:
+		if it.cat != category:
+			continue
+		var b := _button(grid, it.name, func() -> void: picked.emit(it.key), Color("26304a"))
+		for state: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(state, box(Color("3a7ce6") if state == "pressed" else Color("26304a"), 14, 6))
+		b.icon = IconBaker.icon(it.index)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		b.add_theme_font_size_override("font_size", 16)
+		b.add_theme_constant_override("icon_max_width", 80)
+		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		b.clip_text = true
+		b.custom_minimum_size = Vector2(118, 134)
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.mouse_filter = MOUSE_FILTER_PASS
+
+
+func show_pause(world_name: String) -> void:
+	_open(Color(0, 0, 0, 0.4))
+	var v := _panel(520)
+	_label(v, world_name, 34)
+	_button(v, "Keep building", func() -> void: resume.emit(), Color("2f9e5b"))
+	_button(v, "How to play", _show_help.bind(world_name), Color("44506b"))
+	_button(v, "Settings", func() -> void: show_settings(show_pause.bind(world_name)), Color("44506b"))
+	_button(v, "Save and leave", func() -> void: quit_to_title.emit())
+
+
+func _show_help(world_name: String) -> void:
+	_open(Color(0, 0, 0, 0.4))
+	var v := _panel(860)
+	_label(v, "How to play", 34)
+	for line: String in ["Left thumb: move.  Right side: drag to look around.",
+			"Tap the world to build there. Hold your finger still to clear blocks.",
+			"The big buttons build and clear at the crosshair. Hold them to keep going.",
+			"Tap doors, lamps, beds, seats, speakers and animals to use them.",
+			"Tap TNT to light it. Undo puts everything back.",
+			"The orange button opens the bag. What you pick goes in the lit slot.",
+			"Hold Water and clear to scoop water out."]:
+		_label(v, line, 22, Color("dbe5f7")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_button(v, "Back", show_pause.bind(world_name))
+
+
+func show_settings(back: Callable) -> void:
+	_after_settings = back
+	_open(Color("3f8fe0") if back == show_title else Color(0, 0, 0, 0.4))
+	var v := _panel(720)
+	_label(v, "Settings", 34)
+	_choice(v, "View distance", "view", VIEW, "%d blocks")
+	_choice(v, "3D resolution", "res", RES, "%d%%")
+	_choice(v, "Lower resolution if it slows down", "auto_res", [true, false])
+	_choice(v, "Look speed", "sens", [0.6, 0.8, 1.0, 1.3, 1.6], "%.1fx")
+	_choice(v, "Auto-jump", "auto_jump", [true, false])
+	_choice(v, "Sound", "sound", [true, false])
+	_choice(v, "Show frame rate", "stats", [true, false])
+	_button(v, "Done", func() -> void: _after_settings.call())
+
+
+func _choice(parent: Node, title: String, key: String, values: Array, format := "") -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	_label(row, title).size_flags_horizontal = SIZE_EXPAND_FILL
+	var show_value := func() -> String:
+		var cur: Variant = settings[key]
+		if cur is bool:
+			return "On" if cur else "Off"
+		return format % cur
+	var b := _button(row, show_value.call(), func() -> void: pass, Color("39435c"))
+	b.custom_minimum_size = Vector2(190, 54)
+	b.pressed.connect(func() -> void:
+		var i := 0
+		for k in values.size():
+			if is_equal_approx(float(values[k]), float(settings[key])):
+				i = k
+		settings[key] = values[(i + 1) % values.size()]
+		b.text = show_value.call()
+		setting_changed.emit())

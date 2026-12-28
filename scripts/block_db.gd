@@ -1,0 +1,316 @@
+class_name BlockDB
+## The catalogue: every block, prop and creature in the game.
+## To add your own, copy a line in _define() and give it a new key.
+## Models are lists of boxes measured in sixteenths of a block; the front faces +Z.
+
+const AIR := 0
+const FILLER := 1 ## invisible second half of two-cell things such as beds and doors
+
+const CUBE := 0
+const GLASS := 1
+const WATER := 2
+const MODEL := 3
+
+const CATEGORIES := ["Blocks", "Furniture", "Nature", "Fun", "Mobs"]
+
+const DIRS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0),
+	Vector3i(0, -1, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
+
+static var keys: Array[String] = []
+static var names: Array[String] = []
+static var kind := PackedByteArray()
+static var opaque := PackedByteArray()
+static var replaceable := PackedByteArray()
+static var needs_support := PackedByteArray()
+static var tall := PackedByteArray()
+static var light := PackedByteArray()
+static var glow := PackedFloat32Array()
+static var tint: Array[Color] = []
+static var tile := PackedInt32Array() ## six layers per block, in DIRS order
+static var ext: Array[Vector3i] = []
+static var use: Array[String] = []
+static var models: Array = [] ## [id][rotation] -> Array of [min, max, colour, layer, glow]
+static var solids: Array = [] ## [id][rotation] -> collision boxes, six floats each
+static var bounds: Array = [] ## [id][rotation] -> AABB used for tapping and the outline
+static var by_key := {}
+static var items: Array[Dictionary] = []
+static var item_by_key := {}
+
+
+static func id_of(key: String) -> int:
+	return by_key[key]
+
+
+static func setup() -> void:
+	if not keys.is_empty():
+		return
+	_define()
+
+
+static func rotate_offset(o: Vector3i, rot: int) -> Vector3i:
+	for i in rot:
+		o = Vector3i(o.z, o.y, -o.x)
+	return o
+
+
+static func _box(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float,
+		color := "ffffff", tile_name := "plain", glowing := false) -> Array:
+	return [Vector3(x0, y0, z0) / 16.0, Vector3(x1, y1, z1) / 16.0,
+		Color(color), TileFactory.layer(tile_name), 2.0 if glowing else 0.0]
+
+
+static func _spin(b: Array, rot: int) -> Array:
+	var a: Vector3 = b[0]
+	var c: Vector3 = b[1]
+	for i in rot:
+		var na := Vector3(a.z, a.y, 1.0 - c.x)
+		var nc := Vector3(c.z, c.y, 1.0 - a.x)
+		a = na
+		c = nc
+	return [a, c, b[2], b[3], b[4]]
+
+
+static func _add(key: String, title: String, cat: String, o: Dictionary = {}) -> int:
+	var id := keys.size()
+	assert(id < 256)
+	keys.append(key)
+	names.append(title)
+	by_key[key] = id
+	var is_model := o.has("boxes")
+	var k: int = MODEL if is_model else o.get("kind", CUBE)
+	kind.append(k)
+	opaque.append(1 if k == CUBE and id > FILLER else 0)
+	replaceable.append(1 if o.get("repl", false) or k == WATER or id == AIR else 0)
+	needs_support.append(1 if o.get("support", false) else 0)
+	tall.append(1 if o.get("tall", false) else 0)
+	light.append(1 if o.get("light", false) else 0)
+	glow.append(2.0 if o.get("glow", false) else 0.0)
+	tint.append(Color(o.get("tint", "ffffff") as String))
+	ext.append(o.get("ext", Vector3i.ZERO))
+	use.append(o.get("use", ""))
+	var t: Variant = o.get("tile", "plain")
+	for f in 6:
+		if t is Array:
+			tile.append(TileFactory.layer(t[1] if f == 2 else (t[2] if f == 3 else t[0])))
+		else:
+			tile.append(TileFactory.layer(t))
+	var m := []
+	var s := []
+	var bd := []
+	for rot in 4:
+		var boxes := []
+		var lo := Vector3.ZERO
+		var hi := Vector3.ONE
+		if is_model:
+			lo = Vector3(9, 9, 9)
+			hi = Vector3(-9, -9, -9)
+			for b: Array in o.boxes:
+				var r := _spin(b, rot)
+				boxes.append(r)
+				lo = lo.min(r[0])
+				hi = hi.max(r[1])
+		m.append(boxes)
+		bd.append(AABB(lo, hi - lo))
+		var col := PackedFloat32Array()
+		var mode: Variant = o.get("solid", id > FILLER and k != WATER)
+		if mode is Array:
+			for b: Array in mode:
+				var r := _spin(b, rot)
+				col.append_array([r[0].x, r[0].y, r[0].z, r[1].x, r[1].y, r[1].z])
+		elif mode:
+			col.append_array([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z])
+		s.append(col)
+	models.append(m)
+	solids.append(s)
+	bounds.append(bd)
+	if cat != "":
+		_item(key, title, cat, "block", id)
+	return id
+
+
+static func _item(key: String, title: String, cat: String, type: String, id := 0) -> void:
+	var it := {"key": key, "name": title, "cat": cat, "type": type, "id": id, "index": items.size()}
+	items.append(it)
+	item_by_key[key] = it
+
+
+static func _define() -> void:
+	_add("air", "Air", "")
+	_add("filler", "", "")
+	var B := "Blocks"
+	_add("grass", "Grass", B, {"tile": ["grass_side", "grass_top", "dirt"]})
+	_add("dirt", "Dirt", B, {"tile": "dirt"})
+	_add("stone", "Stone", B, {"tile": "stone"})
+	_add("cobble", "Cobblestone", B, {"tile": "cobble"})
+	_add("sand", "Sand", B, {"tile": "sand"})
+	_add("gravel", "Gravel", B, {"tile": "gravel"})
+	_add("planks", "Wood planks", B, {"tile": "planks"})
+	_add("dark_planks", "Dark planks", B, {"tile": "planks", "tint": "8d6a55"})
+	_add("pale_planks", "Pale planks", B, {"tile": "planks", "tint": "fff0dc"})
+	_add("log", "Log", B, {"tile": ["log_side", "log_top", "log_top"]})
+	_add("brick", "Bricks", B, {"tile": "brick"})
+	_add("stone_brick", "Stone bricks", B, {"tile": "stone_brick"})
+	_add("marble", "Marble", B, {"tile": "marble"})
+	_add("tiles", "Floor tiles", B, {"tile": "checker"})
+	_add("metal", "Metal", B, {"tile": "metal", "tint": "c3cad3"})
+	_add("asphalt", "Road", B, {"tile": "asphalt"})
+	_add("roof_red", "Red roof", B, {"tile": "roof", "tint": "d0564a"})
+	_add("roof_blue", "Blue roof", B, {"tile": "roof", "tint": "4f7fc0"})
+	_add("snow", "Snow", B, {"tile": "snow"})
+	_add("ice", "Ice", B, {"tile": "ice"})
+	_add("glass", "Glass", B, {"tile": "glass", "kind": GLASS})
+	_add("glass_blue", "Blue glass", B, {"tile": "glass", "kind": GLASS, "tint": "5aa8ff"})
+	_add("glass_pink", "Pink glass", B, {"tile": "glass", "kind": GLASS, "tint": "ff8ac4"})
+	_add("water", "Water", B, {"tile": "water", "kind": WATER})
+	for s: Array in [["planks", "Wood", "planks", "ffffff"], ["stone", "Stone", "stone_brick", "ffffff"],
+			["white", "White", "plain", "f4f4f4"], ["roof", "Roof", "roof", "d0564a"]]:
+		var low := _box(0, 0, 0, 16, 8, 16, s[3], s[2])
+		var back := _box(0, 8, 0, 16, 16, 8, s[3], s[2])
+		_add(s[0] + "_slab", s[1] + " slab", B, {"boxes": [low]})
+		_add(s[0] + "_stairs", s[1] + " stairs", B, {"boxes": [low, back], "solid": [low, back]})
+	for c: Array in [["white", "White", "f4f4f4"], ["grey", "Grey", "9ba1aa"], ["black", "Black", "2b2d33"],
+			["red", "Red", "d9443c"], ["orange", "Orange", "f08a34"], ["yellow", "Yellow", "f7cf46"],
+			["green", "Green", "4fae54"], ["cyan", "Cyan", "3fbfc4"], ["blue", "Blue", "3b6fd4"],
+			["purple", "Purple", "8a55c8"], ["pink", "Pink", "f28fb8"], ["brown", "Brown", "85593a"]]:
+		_add("c_" + c[0], c[1] + " block", B, {"tint": c[2]})
+	for c: Array in [["white", "White", "ffffff"], ["red", "Red", "ff4a4a"], ["orange", "Orange", "ff9a3c"],
+			["yellow", "Yellow", "ffe84a"], ["green", "Green", "4dff7a"], ["cyan", "Cyan", "4af0ff"],
+			["blue", "Blue", "4a86ff"], ["pink", "Pink", "ff62d0"]]:
+		_add("n_" + c[0], c[1] + " neon", B, {"tint": c[2], "glow": true, "light": true})
+
+	var F := "Furniture"
+	var wood := "b98552"
+	_add("bed", "Bed", F, {"ext": Vector3i(0, 0, -1), "use": "sleep", "boxes": [
+		_box(1, 0, -15, 15, 5, 15, wood, "planks"), _box(1, 5, -15, 15, 8, 15, "ffffff"),
+		_box(0.5, 5.5, -6, 15.5, 9, 15.5, "4a86d8"), _box(3, 8, -14, 13, 10, -8, "fdfdfd"),
+		_box(0, 0, -16, 16, 14, -15, wood, "planks")]})
+	_add("chair", "Chair", F, {"use": "sit", "boxes": [_box(3, 7, 3, 13, 9, 13, wood, "planks"),
+		_box(3, 9, 3, 13, 18, 4.5, wood, "planks"), _box(3, 0, 3, 5, 7, 5, wood), _box(11, 0, 3, 13, 7, 5, wood),
+		_box(3, 0, 11, 5, 7, 13, wood), _box(11, 0, 11, 13, 7, 13, wood)], "solid": [_box(3, 0, 3, 13, 9, 13)]})
+	_add("sofa", "Sofa", F, {"use": "sit", "boxes": [_box(0, 1, 1, 16, 8, 16, "e0705c"),
+		_box(0, 8, 1, 16, 16, 5, "d1604d"), _box(1, 8, 5, 15, 9.5, 15, "ee8a76")], "solid": [_box(0, 0, 1, 16, 9, 16)]})
+	_add("armchair", "Armchair", F, {"use": "sit", "boxes": [_box(0, 1, 1, 16, 8, 16, "4a9d8f"),
+		_box(0, 8, 1, 16, 17, 5, "3f8a7e"), _box(0, 8, 5, 3, 12, 16, "3f8a7e"), _box(13, 8, 5, 16, 12, 16, "3f8a7e")],
+		"solid": [_box(0, 0, 1, 16, 9, 16)]})
+	_add("stool", "Stool", F, {"use": "sit", "boxes": [_box(4, 8, 4, 12, 10, 12, "e2574c"), _box(7, 0, 7, 9, 8, 9, "b8bec6"),
+		_box(5, 0, 5, 11, 1, 11, "b8bec6")]})
+	_add("table", "Table", F, {"boxes": [_box(0, 13, 0, 16, 15, 16, wood, "planks"), _box(1, 0, 1, 3, 13, 3, wood),
+		_box(13, 0, 1, 15, 13, 3, wood), _box(1, 0, 13, 3, 13, 15, wood), _box(13, 0, 13, 15, 13, 15, wood)]})
+	_add("desk", "Desk", F, {"boxes": [_box(0, 12, 1, 16, 14, 15, "f2f2f2"), _box(1, 0, 2, 6, 12, 14, "dfe3e8"),
+		_box(2, 8, 14, 5, 9, 14.5, "888888"), _box(2, 4, 14, 5, 5, 14.5, "888888"), _box(13, 0, 2, 15, 12, 14, "dfe3e8")]})
+	_add("bookshelf", "Bookshelf", F, {"tile": ["books", "planks", "planks"]})
+	_add("wardrobe", "Wardrobe", F, {"ext": Vector3i(0, 1, 0), "boxes": [_box(0, 0, 3, 16, 31, 15, wood, "planks"),
+		_box(1, 2, 15, 7.5, 30, 15.6, "d6a56f"), _box(8.5, 2, 15, 15, 30, 15.6, "d6a56f"),
+		_box(6, 14, 15.6, 7, 17, 16, "5a3b24"), _box(9, 14, 15.6, 10, 17, 16, "5a3b24")]})
+	for on: bool in [true, false]:
+		var sfx := "" if on else "_off"
+		var cat := F if on else ""
+		var shade := "fff1c4" if on else "b9b29a"
+		_add("floor_lamp" + sfx, "Floor lamp", cat, {"ext": Vector3i(0, 1, 0), "light": on,
+			"use": "swap:floor_lamp" + ("_off" if on else ""), "boxes": [_box(5, 0, 5, 11, 1, 11, "44474f"),
+			_box(7.4, 1, 7.4, 8.6, 20, 8.6, "44474f"), _box(4, 19, 4, 12, 27, 12, shade, "plain", on)]})
+		_add("table_lamp" + sfx, "Table lamp", cat, {"light": on, "use": "swap:table_lamp" + ("_off" if on else ""),
+			"boxes": [_box(6, 0, 6, 10, 1.5, 10, "5b8bd6"), _box(7.3, 1.5, 7.3, 8.7, 6, 8.7, "5b8bd6"),
+			_box(4.5, 6, 4.5, 11.5, 12, 11.5, shade, "plain", on)]})
+		_add("ceiling_light" + sfx, "Ceiling light", cat, {"light": on, "use": "swap:ceiling_light" + ("_off" if on else ""),
+			"boxes": [_box(3, 14, 3, 13, 16, 13, "e8e8e8"), _box(4, 12.5, 4, 12, 14, 12, shade, "plain", on)]})
+		_add("tv" + sfx, "TV", cat, {"use": "swap:tv" + ("_off" if on else ""), "boxes": [
+			_box(0, 3, 7, 16, 14, 9, "24262c"), _box(1, 4, 9, 15, 13, 9.3, "5cc4ff" if on else "3a3e48", "plain", on),
+			_box(2, 5, 9.3, 7, 8, 9.5, "7ee08a" if on else "3a3e48", "plain", on),
+			_box(4, 0, 6, 12, 1, 10, "24262c"), _box(7, 1, 7, 9, 3, 9, "24262c")]})
+	_add("computer", "Computer", F, {"boxes": [_box(2, 4, 5, 14, 13, 6.5, "2d3038"),
+		_box(3, 5, 6.5, 13, 12, 6.8, "86f0c8", "plain", true), _box(7, 1, 5, 9, 4, 6.5, "2d3038"),
+		_box(5, 0, 4, 11, 1, 8, "2d3038"), _box(2.5, 0, 10, 11, 1, 14, "eceff3"), _box(12.5, 0, 11, 14.5, 1, 14, "eceff3")]})
+	_add("speaker", "Speaker", F, {"use": "music", "boxes": [_box(3, 0, 4, 13, 16, 13, "33363e"),
+		_box(5, 2, 13, 11, 8, 13.4, "8b919c"), _box(6, 10, 13, 10, 14, 13.4, "8b919c")]})
+	_add("fridge", "Fridge", F, {"ext": Vector3i(0, 1, 0), "boxes": [_box(1, 0, 1, 15, 29, 14, "eef2f5"),
+		_box(1, 0.5, 14, 15, 17, 15, "e2e8ec"), _box(1, 18, 14, 15, 28.5, 15, "e2e8ec"),
+		_box(3, 9, 15, 4, 16, 15.8, "8a929b"), _box(3, 19, 15, 4, 24, 15.8, "8a929b")]})
+	_add("oven", "Oven", F, {"boxes": [_box(0, 0, 0, 16, 15, 15, "dfe3e7"), _box(0, 15, 0, 16, 16, 15, "2e3037"),
+		_box(2, 2, 15, 14, 10, 15.6, "2e3037"), _box(3, 11, 15, 13, 12, 16, "8a929b"),
+		_box(2, 16, 2, 7, 16.3, 7, "d9563f"), _box(9, 16, 8, 14, 16.3, 13, "5a5d66")]})
+	_add("counter", "Counter", F, {"boxes": [_box(0, 0, 0, 16, 14, 14, "f4f1ea"), _box(0, 14, 0, 16, 16, 16, "6b5a4c", "marble"),
+		_box(1, 2, 14, 7.5, 13, 14.6, "e4ded2"), _box(8.5, 2, 14, 15, 13, 14.6, "e4ded2")]})
+	_add("sink", "Sink", F, {"boxes": [_box(0, 0, 0, 16, 13, 14, "f4f1ea"), _box(0, 13, 0, 16, 16, 3, "c9ced4"),
+		_box(0, 13, 12, 16, 16, 16, "c9ced4"), _box(0, 13, 3, 2, 16, 12, "c9ced4"), _box(14, 13, 3, 16, 16, 12, "c9ced4"),
+		_box(2, 13, 3, 14, 14, 12, "5ab4e8"), _box(7.4, 16, 1, 8.6, 21, 2.2, "8a929b"), _box(7.4, 20, 2.2, 8.6, 21, 7, "8a929b")]})
+	_add("microwave", "Microwave", F, {"boxes": [_box(1, 0, 3, 15, 9, 13, "d9dee3"), _box(2, 1, 13, 10.5, 8, 13.4, "2e3037"),
+		_box(11.5, 5, 13, 14, 7, 13.4, "6ef08c", "plain", true)]})
+	_add("toilet", "Toilet", F, {"use": "sit", "boxes": [_box(4, 0, 5, 12, 5, 13, "ffffff"), _box(3, 5, 4, 13, 7.5, 15, "ffffff"),
+		_box(3, 7, 1, 13, 15, 4.5, "f2f5f7"), _box(4.5, 7.5, 6, 11.5, 7.8, 13, "7cc4ec")], "solid": [_box(3, 0, 1, 13, 8, 15)]})
+	_add("bathtub", "Bathtub", F, {"ext": Vector3i(0, 0, -1), "boxes": [_box(1, 0, -15, 15, 4, 15, "ffffff"),
+		_box(1, 4, -15, 3, 10, 15, "ffffff"), _box(13, 4, -15, 15, 10, 15, "ffffff"), _box(3, 4, -15, 13, 10, -13, "ffffff"),
+		_box(3, 4, 13, 13, 10, 15, "ffffff"), _box(3, 4, -13, 13, 8, 13, "78c8f0"), _box(7, 10, -15, 9, 14, -13, "8a929b")]})
+	for r: Array in [["red", "Red", "c94a4a", "f0d8b0"], ["blue", "Blue", "3f6bb5", "dbe6f7"]]:
+		_add("rug_" + r[0], r[1] + " rug", F, {"solid": false, "support": true, "boxes": [_box(0, 0, 0, 16, 0.8, 16, r[2]),
+			_box(2, 0.8, 2, 14, 1.0, 14, r[3]), _box(4, 1.0, 4, 12, 1.2, 12, r[2])]})
+	_add("painting", "Painting", F, {"solid": false, "boxes": [_box(1, 3, 0, 15, 14, 1, "6e4a2c"),
+		_box(2, 4, 1, 14, 13, 1.2, "8fd0f0"), _box(2, 4, 1.2, 14, 7, 1.4, "5fae5a"), _box(10, 9, 1.2, 12.5, 11.5, 1.4, "ffd84a"),
+		_box(4, 6, 1.4, 8, 9, 1.5, "e2574c")]})
+	_add("clock", "Wall clock", F, {"solid": false, "boxes": [_box(3, 3, 0, 13, 13, 1, "3a3d45"), _box(4, 4, 1, 12, 12, 1.2, "ffffff"),
+		_box(7.6, 8, 1.2, 8.4, 11, 1.4, "222222"), _box(8, 7.6, 1.2, 10.5, 8.4, 1.4, "222222")]})
+	_add("pot_plant", "Pot plant", F, {"boxes": [_box(5, 0, 5, 11, 5, 11, "c86f48"), _box(7.4, 5, 7.4, 8.6, 9, 8.6, "4f7f3a"),
+		_box(4, 8, 4, 12, 14, 12, "ffffff", "leaves"), _box(6, 14, 6, 10, 16, 10, "ffffff", "leaves")]})
+
+	var N := "Nature"
+	for t: Array in [["oak", "Oak tree"], ["pine", "Pine tree"], ["palm", "Palm tree"], ["cherry", "Cherry tree"]]:
+		_item("tree_" + t[0], t[1], N, "tree")
+	_add("leaves", "Leaves", N, {"tile": "leaves"})
+	_add("pine_leaves", "Pine leaves", N, {"tile": "leaves", "tint": "6f9c86"})
+	_add("blossom", "Blossom", N, {"tile": "blossom"})
+	_add("bush", "Bush", N, {"boxes": [_box(1, 0, 1, 15, 11, 15, "ffffff", "leaves"), _box(3, 11, 3, 13, 14, 13, "ffffff", "leaves")]})
+	for f: Array in [["red", "Poppy", "e5443c"], ["yellow", "Daffodil", "ffd23e"], ["blue", "Cornflower", "4f7cf0"],
+			["pink", "Tulip", "f588b6"], ["white", "Daisy", "ffffff"]]:
+		_add("flower_" + f[0], f[1], N, {"solid": false, "repl": true, "support": true, "boxes": [
+			_box(7.4, 0, 7.4, 8.6, 8, 8.6, "4f9a3e"), _box(5.5, 8, 5.5, 10.5, 10.5, 10.5, f[2]),
+			_box(7, 10.5, 7, 9, 11, 9, "ffb52e"), _box(8.6, 3, 7.5, 11, 4, 8.5, "4f9a3e")]})
+	_add("tuft", "Tall grass", N, {"solid": false, "repl": true, "support": true, "boxes": [
+		_box(3, 0, 5, 4.2, 8, 6.2, "62b045"), _box(7, 0, 9, 8.2, 11, 10.2, "57a23c"), _box(11, 0, 4, 12.2, 9, 5.2, "6cbc4d"),
+		_box(10, 0, 11, 11.2, 7, 12.2, "62b045"), _box(5, 0, 12, 6.2, 6, 13.2, "6cbc4d")]})
+	_add("mushroom", "Mushroom", N, {"solid": false, "support": true, "boxes": [_box(6.5, 0, 6.5, 9.5, 5, 9.5, "f3ead8"),
+		_box(4, 5, 4, 12, 9, 12, "dc3b34"), _box(5, 9, 5, 7, 9.3, 7, "ffffff"), _box(9, 9, 9, 11, 9.3, 11, "ffffff")]})
+	_add("cactus", "Cactus", N, {"boxes": [_box(3, 0, 3, 13, 16, 13, "ffffff", "cactus")]})
+	_add("rock", "Rock", N, {"boxes": [_box(2, 0, 3, 14, 7, 13, "ffffff", "stone"), _box(4, 7, 5, 11, 10, 12, "ffffff", "stone")]})
+	_add("pumpkin", "Pumpkin", N, {"boxes": [_box(1, 0, 1, 15, 13, 15, "ffffff", "pumpkin"), _box(7, 13, 7, 9, 16, 9, "5b7a35")]})
+	_add("hay", "Hay bale", N, {"tile": "hay"})
+	_add("path", "Path", N, {"tile": ["dirt", "gravel", "dirt"]})
+	_add("cobble_path", "Cobble path", N, {"solid": false, "support": true, "boxes": [_box(1, 0, 1, 7, 1, 6, "ffffff", "stone"),
+		_box(9, 0, 2, 15, 1, 8, "ffffff", "stone"), _box(2, 0, 8, 8, 1, 14, "ffffff", "stone"), _box(10, 0, 10, 15, 1, 15, "ffffff", "stone")]})
+	for w: Array in [["fence", "Wood fence", wood], ["fence_white", "White fence", "f7f7f7"]]:
+		_add(w[0], w[1], N, {"tall": true, "solid": [_box(0, 0, 6, 16, 16, 10)], "boxes": [_box(1, 0, 6.5, 4, 16, 9.5, w[2]),
+			_box(12, 0, 6.5, 15, 16, 9.5, w[2]), _box(0, 4, 7.3, 16, 7, 8.7, w[2]), _box(0, 10, 7.3, 16, 13, 8.7, w[2])]})
+	_add("gate", "Garden gate", N, {"tall": true, "use": "swap:gate_open", "boxes": [_box(0, 1, 7, 16, 4, 9, wood),
+		_box(0, 11, 7, 16, 14, 9, wood), _box(0, 1, 6.8, 2.5, 15, 9.2, wood), _box(13.5, 1, 6.8, 16, 15, 9.2, wood),
+		_box(6.5, 4, 7, 9.5, 11, 9, wood)]})
+	_add("gate_open", "Garden gate", "", {"use": "swap:gate", "solid": false, "boxes": [_box(0, 1, 0, 2, 4, 8, wood),
+		_box(0, 11, 0, 2, 14, 8, wood), _box(0, 1, 0, 2, 15, 2.5, wood)]})
+	_add("street_lamp", "Street lamp", N, {"ext": Vector3i(0, 1, 0), "light": true, "boxes": [_box(5, 0, 5, 11, 2, 11, "30343d"),
+		_box(7, 2, 7, 9, 24, 9, "30343d"), _box(5, 24, 5, 11, 30, 11, "fff0b8", "plain", true), _box(4, 30, 4, 12, 32, 12, "30343d")]})
+	_add("bench", "Park bench", N, {"use": "sit", "boxes": [_box(0, 6, 4, 16, 8, 13, wood, "planks"), _box(0, 9, 3, 16, 15, 4.5, wood, "planks"),
+		_box(1, 0, 4, 3, 6, 13, "44474f"), _box(13, 0, 4, 15, 6, 13, "44474f")], "solid": [_box(0, 0, 3, 16, 8, 13)]})
+	_add("mailbox", "Mailbox", N, {"boxes": [_box(7, 0, 7, 9, 9, 9, "7a5434"), _box(4.5, 9, 3, 11.5, 15, 13, "3f74cf"),
+		_box(11.5, 12, 9, 12.2, 16, 10, "e2433b")]})
+	_add("lantern", "Lantern", N, {"light": true, "boxes": [_box(5, 0, 5, 11, 1, 11, "3a3d45"), _box(5.5, 1, 5.5, 10.5, 8, 10.5, "ffd27a", "plain", true),
+		_box(5, 8, 5, 11, 9.5, 11, "3a3d45"), _box(7, 9.5, 7, 9, 11, 9, "3a3d45")]})
+	_add("campfire", "Campfire", N, {"light": true, "solid": false, "boxes": [_box(1, 0, 6, 15, 3, 10, "ffffff", "log_side"),
+		_box(6, 0, 1, 10, 3, 15, "ffffff", "log_side"), _box(5, 3, 5, 11, 8, 11, "ff8a2a", "plain", true),
+		_box(6.5, 8, 6.5, 9.5, 12, 9.5, "ffd84a", "plain", true)]})
+
+	var G := "Fun"
+	_add("tnt", "TNT", G, {"tile": ["tnt_side", "tnt_top", "tnt_top"], "use": "tnt"})
+	_add("mega_tnt", "Mega TNT", G, {"tile": ["tnt_side", "tnt_top", "tnt_top"], "tint": "c79bff", "use": "tnt"})
+	_add("bounce", "Bounce pad", G, {"tile": ["metal", "pad", "metal"], "tint": "58e070"})
+	_add("super_bounce", "Super bounce", G, {"tile": ["metal", "pad", "metal"], "tint": "ff62c8"})
+	_add("speed", "Speed pad", G, {"tile": ["metal", "pad", "metal"], "tint": "4ac8ff"})
+	for d: Array in [["door", "Wood door", "c8965a", "8a5d38"], ["door_white", "White door", "f6f6f6", "b9c4cf"], ["door_red", "Red door", "d0483f", "8f2f2a"]]:
+		_add(d[0], d[1], G, {"ext": Vector3i(0, 1, 0), "tall": true, "use": "swap:" + d[0] + "_open", "boxes": [
+			_box(0, 0, 6.5, 16, 32, 9.5, d[2]), _box(3, 18, 6.2, 13, 28, 9.8, d[3]), _box(3, 4, 6.2, 13, 14, 9.8, d[3]),
+			_box(13, 15, 5.7, 14.5, 16.5, 10.3, "ffd257")]})
+		_add(d[0] + "_open", d[1], "", {"ext": Vector3i(0, 1, 0), "tall": true, "use": "swap:" + d[0], "boxes": [
+			_box(0, 0, 0, 3, 32, 16, d[2]), _box(-0.3, 18, 3, 3.3, 28, 13, d[3]), _box(-0.3, 4, 3, 3.3, 14, 13, d[3]),
+			_box(-0.8, 15, 13, 3.8, 16.5, 14.5, "ffd257")]})
+	_add("confetti", "Party box", G, {"tile": "confetti", "use": "confetti"})
+	_add("music_box", "Music box", G, {"tile": ["planks", "pad", "planks"], "tint": "d9b0ff", "use": "music"})
+	for m: Array in [["cat", "Cat"], ["dog", "Dog"], ["sheep", "Sheep"], ["cow", "Cow"], ["pig", "Pig"],
+			["chicken", "Chicken"], ["bunny", "Bunny"], ["penguin", "Penguin"], ["person", "Villager"]]:
+		_item("mob_" + m[0], m[1], "Mobs", "mob")

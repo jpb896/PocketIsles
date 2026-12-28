@@ -1,0 +1,90 @@
+# Pocket Isles
+
+An offline creative sandbox for Android, made with Godot 4.8. No ads, no purchases, and no internet permission.
+
+## Install the game
+
+1. Copy `PocketIsles.apk` to the tablet and tap it. Allow installs from that app if asked.
+2. Or, from a PC with USB debugging on: `adb install -r PocketIsles.apk`
+
+It runs on Android 7 and newer. The APK holds both 64-bit and 32-bit code.
+Uninstalling the game deletes its worlds. Installing a newer version over the top keeps them.
+
+## Controls
+
+| Touch | PC keyboard | Does |
+|---|---|---|
+| Left thumb | W A S D | Move |
+| Drag anywhere else | Right-click, then mouse | Look |
+| Tap the world | F for flying, right-click to use | Use the thing you tapped, or build there |
+| Hold a finger still | | Clear blocks under it |
+| Blue cube | Right mouse button | Build at the crosshair |
+| Red crossed cube | Left mouse button | Clear at the crosshair |
+| Up / down arrows | Space / Shift | Jump, fly up, fly down |
+| Wings | F | Fly on or off |
+| Curved arrow (top) | Z | Undo |
+| Turning arrow | R | Rotate the next item |
+| Orange button | E | Open the bag |
+| Person / sun | V / T | Third-person view / time of day |
+
+## Open the project in Godot
+
+1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.
+2. Unzip this project. In Godot choose **Import** and pick `project.godot`.
+3. Press **F5** to play it on the PC.
+
+Everything is built in code, so the scene view looks empty. Click **Script** at the top to see the game.
+
+## Where things are
+
+| File | What it holds |
+|---|---|
+| `scripts/block_db.gd` | The list of every block and prop. Start here |
+| `scripts/tile_factory.gd` | Block textures, painted in code |
+| `scripts/terrain.gd` | Landscapes and trees |
+| `scripts/world.gd` | Stores blocks, builds chunks, collision, ray casting |
+| `scripts/mesher.gd` | Turns a chunk into one mesh, with baked shading |
+| `scripts/player.gd` | Walking, flying, camera |
+| `scripts/game.gd` | Building, clearing, undo, TNT, time of day |
+| `scripts/mobs.gd` | Animals: shapes, speeds, behaviour |
+| `scripts/hud.gd` | Touch controls and hotbar |
+| `scripts/menus.gd` | Title, bag, pause, settings |
+| `scripts/save_manager.gd` | Saving and loading |
+| `scripts/main.gd` | Start-up and switching between menu and world |
+| `shaders/` | Four small shaders |
+| `tests/` | Automated playtest and benchmark. Not in the APK |
+
+## Your first change
+
+Open `scripts/block_db.gd` and find this line:
+
+    _add("marble", "Marble", B, {"tile": "marble"})
+
+Add one below it, starting with a Tab like its neighbours:
+
+    _add("gold", "Gold", B, {"tile": "metal", "tint": "ffcc33"})
+
+Press F5. Gold is now in the bag, with its icon made for you. Old worlds still load.
+
+Furniture is a list of boxes: `_box(x0, y0, z0, x1, y1, z1, colour)`. A block is 16 units wide.
+
+## Build the APK yourself
+
+1. Install Android Studio once, so you have the Android SDK and Java.
+2. In Godot: **Editor > Editor Settings > Export > Android**. Set the Java SDK and Android SDK paths.
+3. **Editor > Manage Export Templates > Download**.
+4. **Project > Export > Android**. Under Keystore, set Release to your own keystore file, user and password.
+5. Raise **Version > Code** for each release, then **Export Project** with "Export With Debug" off.
+
+Keep your keystore and its password private, outside this folder or in `signing/`, which Git ignores.
+Android only updates an installed game if the new APK is signed with the same key.
+
+## If it runs below 60 FPS
+
+The numbers at the top of the screen show frame rate, draw calls and memory. In Settings, lower
+**3D resolution** first, then **View distance**. "Lower resolution if it slows down" does the first one for you.
+
+## Limits
+
+Each world is 256 x 256 blocks and 64 high, with up to 80 creatures. Undo remembers 80 steps,
+but not creatures, doors or lamps. Water does not flow, apart from the sea filling holes dug beside it.
