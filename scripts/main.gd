@@ -53,7 +53,12 @@ func _ready() -> void:
 	menus = Menus.new()
 	menus.hud = hud
 	ui.add_child(menus)
+	if hud.pc: # computers can afford full resolution by default
+		menus.settings.res = 100
+		get_window().mode = Window.MODE_MAXIMIZED
+		get_window().min_size = Vector2i(960, 600)
 	menus.settings.merge(SaveManager.load_settings(), true)
+	hud.toggle_fullscreen.connect(_toggle_fullscreen)
 	menus.play_world.connect(open_world)
 	menus.delete_world.connect(SaveManager.delete_world)
 	menus.resume.connect(_resume)
@@ -126,8 +131,28 @@ func _resume() -> void:
 	hud.set_active(true)
 
 
+func _toggle_fullscreen() -> void:
+	menus.settings.full = not menus.settings.full
+	_apply_settings()
+
+
+## Esc and E close whatever is open over the world.
+func _unhandled_input(e: InputEvent) -> void:
+	if not (hud and hud.pc) or not e is InputEventKey or not e.pressed or e.echo:
+		return
+	if e.keycode == KEY_F11:
+		_toggle_fullscreen()
+	elif game and not _loading and menus.is_open() and e.keycode in [KEY_ESCAPE, KEY_E]:
+		_resume()
+		get_viewport().set_input_as_handled()
+
+
 func _apply_settings() -> void:
 	var s := menus.settings
+	if hud.pc:
+		var full := get_window().mode == Window.MODE_FULLSCREEN
+		if full != s.full:
+			get_window().mode = Window.MODE_FULLSCREEN if s.full else Window.MODE_MAXIMIZED
 	_scale = s.res / 100.0
 	get_viewport().scaling_3d_scale = _scale
 	sfx.enabled = s.sound
@@ -170,6 +195,10 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_WM_CLOSE_REQUEST:
 			save(true)
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			# switching windows pauses, so no key or button stays stuck down
+			if hud and hud.pc and hud.active:
+				_pause()
 		NOTIFICATION_WM_GO_BACK_REQUEST:
 			_back()
 

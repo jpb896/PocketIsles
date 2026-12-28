@@ -14,7 +14,7 @@ const VIEW := [64, 96, 128, 176]
 const RES := [50, 60, 70, 85, 100]
 const MINED := "Mined"
 
-var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true}
+var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true, "full": false}
 var category: String = BlockDB.CATEGORIES[0]
 var hud: Hud
 var removing := false ## Mined tab: tapping an item throws it away
@@ -169,6 +169,8 @@ func show_title() -> void:
 	v.add_child(bottom)
 	_button(bottom, "New world", show_new_world, Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
 	_button(bottom, "Settings", func() -> void: show_settings(show_title), Color("44506b"))
+	if hud.pc:
+		_button(bottom, "Quit", func() -> void: get_tree().quit(), Color("5a3a48"))
 
 
 func show_new_world() -> void:
@@ -376,7 +378,7 @@ func show_world_settings(world_name: String) -> void:
 	_label(v, "The seed recreates the landscape, not what you've built.", 20, Color("b8c6e0"))
 	_world_choice(v, "Hold time to break", "hold", [0.5, 1.0, 2.0, 3.0], "%.1f s")
 	_world_choice(v, "Crack animation", "cracks", [false, true])
-	_world_choice(v, "Build and Clear buttons", "buttons", [true, false])
+	_world_choice(v, "Build and Clear buttons" if hud.touch else "Left click breaks instantly", "buttons", [true, false])
 	var quirks := HBoxContainer.new()
 	v.add_child(quirks)
 	_label(quirks, "Classic quirks").size_flags_horizontal = SIZE_EXPAND_FILL
@@ -424,7 +426,13 @@ func _show_help(world_name: String) -> void:
 	_open(Color(0, 0, 0, 0.4))
 	var v := _panel(860)
 	_label(v, "How to play", 34)
-	for line: String in ["Left thumb: move.  Right side: drag to look around.",
+	var lines := ["Click to play. WASD moves, the mouse looks, Space jumps, Shift flies down.",
+			"Left click breaks, right click builds or uses what you're looking at.",
+			"Number keys or the wheel pick a slot, Q empties it, E opens the bag.",
+			"F fly   Z undo   R turn   V camera   T time of day   X Explore",
+			"Esc pauses and frees the mouse. F11 toggles full screen."]
+	if hud.touch:
+		lines = ["Left thumb: move.  Right side: drag to look around.",
 			"Tap the world to build there. Hold your finger still on a block to break it.",
 			"The eye button is Explore: walk around your builds without changing them.",
 			"The big buttons build and clear at the crosshair. Hold them to keep going.",
@@ -433,7 +441,8 @@ func _show_help(world_name: String) -> void:
 			"The orange button opens the bag. What you pick goes in the lit slot.",
 			"Hold a hotbar slot to empty it, or use Empty slot and Empty all in the bag.",
 			"Blocks you clear by hand are mined: see the Mined tab in the bag.",
-			"Hold Water and clear to scoop water out."]:
+			"Hold Water and clear to scoop water out."]
+	for line: String in lines:
 		_label(v, line, 22, Color("dbe5f7")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Back", show_pause.bind(world_name))
 
@@ -450,6 +459,8 @@ func show_settings(back: Callable) -> void:
 	_choice(v, "Auto-jump", "auto_jump", [true, false])
 	_choice(v, "Sound", "sound", [true, false])
 	_choice(v, "Show frame rate", "stats", [true, false])
+	if hud.pc:
+		_choice(v, "Full screen (F11)", "full", [false, true])
 	_button(v, "Done", func() -> void: _after_settings.call())
 
 

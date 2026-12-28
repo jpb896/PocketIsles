@@ -54,6 +54,16 @@ doors, lamps, seats and animals still work. **World settings** has the hold time
 an optional crack animation, and a switch that hides the Build and Clear buttons. With them hidden, a tap
 with a block in hand builds against furniture and seats; use them with an empty hand.
 
+## Playing on a computer
+
+Click to play. WASD moves, the mouse looks, Space jumps and Shift flies down. Left click breaks, right click
+builds or uses. The number keys or wheel pick a slot, Q empties it, E opens the bag, Esc pauses and F11
+toggles full screen. F fly, Z undo, R turn, V camera, T time of day, X Explore.
+
+Export presets for Windows, Linux and macOS (all x86_64; macOS also arm64) are included. The builds are not
+signed by a paid developer account, so Windows and macOS warn the first time. On a Mac,
+`tools/make_dmg.sh PocketIsles-macOS.zip` turns the zipped app into a .dmg.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.

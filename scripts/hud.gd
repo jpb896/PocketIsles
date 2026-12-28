@@ -16,12 +16,16 @@ const MOUSE := 100 ## pretend finger number for a desktop mouse
 
 signal open_bag
 signal open_menu
+signal toggle_fullscreen
 
 var game: Game
 var hotbar: Array = []
 var slot := 0
 var sensitivity := 1.0
 var active := false
+var pc := OS.has_feature("pc")
+## Whether on-screen controls show. Follows whatever was used last on a computer.
+var touch := not OS.has_feature("pc")
 
 var _buttons := {} ## name -> [centre, radius]
 var _bar := Rect2()
@@ -33,6 +37,7 @@ var _stick_knob := Vector2.ZERO
 var _note := ""
 var _note_left := 0.0
 var _tinted := false
+var _captured := false
 
 
 func _ready() -> void:
@@ -53,6 +58,8 @@ func start(g: Game, saved_bar: Array, saved_slot: int) -> void:
 	game.collected.connect(collect)
 	game.player.fly_changed.connect(queue_redraw)
 	set_active(true)
+	if not touch:
+		toast("Click to play")
 
 
 func set_active(on: bool) -> void:
@@ -67,6 +74,8 @@ func set_active(on: bool) -> void:
 		game.player.down_held = false
 	if not on:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif not touch:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	queue_redraw()
 
 
@@ -146,6 +155,10 @@ func _input(e: InputEvent) -> void:
 	if not active:
 		return
 	if e is InputEventScreenTouch:
+		if e.pressed and not touch:
+			touch = true
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			queue_redraw()
 		if e.pressed:
 			_press(e.index, e.position)
 		else:
@@ -155,10 +168,17 @@ func _input(e: InputEvent) -> void:
 		_drag(e.index, e.position, e.relative)
 		get_viewport().set_input_as_handled()
 	elif e.device != InputEvent.DEVICE_ID_EMULATION and (e is InputEventMouse or e is InputEventKey):
+		if pc and touch and (e is InputEventKey or e is InputEventMouseButton):
+			touch = false
+			queue_redraw()
 		_desktop(e)
+		if e is InputEventKey:
+			get_viewport().set_input_as_handled() # or Esc would reopen what it closed
 
 
 func _shown(b: String) -> bool:
+	if not touch:
+		return false
 	if b == "down":
 		return game.player.flying
 	if b in ["place", "break"]:
@@ -185,7 +205,7 @@ func _press(i: int, p: Vector2) -> void:
 			_button_down(b)
 			queue_redraw()
 			return
-	var stick := p.x < size.x * 0.38 and p.y > size.y * 0.35
+	var stick := touch and p.x < size.x * 0.38 and p.y > size.y * 0.35
 	if stick:
 		for f: Dictionary in _fingers.values():
 			if f.role == "stick":
@@ -278,6 +298,12 @@ func _desktop(e: InputEvent) -> void:
 			select(slot - 1)
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN and e.pressed:
 			select(slot + 1)
+		elif captured and e.button_index == MOUSE_BUTTON_LEFT and not game.meta.buttons:
+			# hold to break at the crosshair, as a held finger would
+			if e.pressed:
+				_fingers[MOUSE] = {"role": "dig", "start": size * 0.5, "at": size * 0.5, "time": 0.0, "moved": false, "dig": 0.0}
+			else:
+				_fingers.erase(MOUSE)
 		elif captured:
 			var b: String = {MOUSE_BUTTON_LEFT: "break", MOUSE_BUTTON_RIGHT: "place"}.get(e.button_index, "")
 			if b != "":
@@ -287,12 +313,19 @@ func _desktop(e: InputEvent) -> void:
 					pass
 				else:
 					_button_down(b)
+		elif pc and e.pressed and e.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
+			# clicks on the hotbar and bag work; anywhere else takes hold of the mouse
+			var on_bar: bool = not game.meta.explore and (_bar.grow(6).has_point(e.position) or _bag.grow(8).has_point(e.position))
+			if on_bar and e.button_index == MOUSE_BUTTON_LEFT:
+				_press(MOUSE, e.position)
+			else:
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif e.button_index == MOUSE_BUTTON_LEFT:
-			if e.pressed:
+			if e.pressed and not pc:
 				_press(MOUSE, e.position)
-			else:
+			elif not e.pressed:
 				_release(MOUSE, false)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode >= KEY_1 and e.keycode <= KEY_9:
@@ -307,8 +340,13 @@ func _desktop(e: InputEvent) -> void:
 				if not game.meta.explore:
 					open_bag.emit()
 			KEY_X: _button_down("explore")
+			KEY_Q:
+				if not game.meta.explore:
+					empty_slot(slot)
+					toast("Slot emptied")
+			KEY_F11: toggle_fullscreen.emit()
 			KEY_ESCAPE:
-				if captured:
+				if captured and not pc:
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 				else:
 					open_menu.emit()
@@ -346,8 +384,11 @@ func _process(dt: float) -> void:
 			else:
 				game.erase(game.center_ray(), held())
 	# with the Build button off, taps build under the finger, so no crosshair preview
-	game.update_preview(held(), game.meta.buttons and not game.meta.explore)
+	game.update_preview(held(), (game.meta.buttons or not touch) and not game.meta.explore)
 	_dig(dt)
+	if (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) != _captured:
+		_captured = not _captured
+		queue_redraw()
 	if game.is_underwater() != _tinted:
 		_tinted = game.is_underwater()
 		queue_redraw()
@@ -363,7 +404,7 @@ func _dig(dt: float) -> void:
 	var cell: Variant = null
 	var progress := 0.0
 	for f: Dictionary in _fingers.values():
-		if not f.role in ["look", "stick"] or f.moved or f.time <= TAP_TIME:
+		if not f.role in ["look", "stick", "dig"] or f.moved or f.time <= TAP_TIME:
 			continue
 		var ray := game.screen_ray(f.at)
 		var target := game.dig_target(ray, held())
@@ -397,11 +438,14 @@ func _draw() -> void:
 		return
 	if game.is_underwater():
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.32, 0.62, 0.22))
-	draw_circle(_stick_base, STICK, Color(PANEL, 0.35), true, -1, true)
-	draw_circle(_stick_base, STICK, Color(1, 1, 1, 0.35), false, 3.0, true)
-	draw_circle(_stick_base + _stick_knob, 34.0, Color(1, 1, 1, 0.6), true, -1, true)
+	if touch:
+		draw_circle(_stick_base, STICK, Color(PANEL, 0.35), true, -1, true)
+		draw_circle(_stick_base, STICK, Color(1, 1, 1, 0.35), false, 3.0, true)
+		draw_circle(_stick_base + _stick_knob, 34.0, Color(1, 1, 1, 0.6), true, -1, true)
+	else:
+		_draw_keys()
 	var c := size * 0.5
-	var aim_dot: bool = game.meta.buttons or game.meta.explore or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var aim_dot: bool = not touch or game.meta.buttons or game.meta.explore or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	for d: Vector2 in ([Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN] if aim_dot else []):
 		draw_line(c + d * 5, c + d * 14, Color(0, 0, 0, 0.45), 5.0)
 		draw_line(c + d * 6, c + d * 13, INK, 2.5)
@@ -425,6 +469,21 @@ func _draw() -> void:
 		var box := Rect2(c.x - w * 0.5 - 20, _bar.position.y - 62, w + 40, 42)
 		_pill(box, Color(PANEL, 0.75), 21)
 		draw_string(font, Vector2(c.x - w * 0.5, box.position.y + 30), _note, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, INK)
+
+
+## Reminders in place of the buttons when playing with keyboard and mouse.
+func _draw_keys() -> void:
+	var lines: Array[String] = []
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		lines.append("Click to play")
+	lines.append("Explore (X to build)" if game.meta.explore else "Esc menu   E bag   X explore")
+	var font := get_theme_default_font()
+	var y := 16.0
+	for line in lines:
+		var w := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		_pill(Rect2(size.x - w - 44, y, w + 28, 34), PANEL, 17)
+		draw_string(font, Vector2(size.x - w - 30, y + 24), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, INK)
+		y += 42.0
 
 
 func _draw_bar() -> void:
