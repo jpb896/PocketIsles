@@ -36,6 +36,11 @@ With an empty hand nothing gets built.
 Blocks you clear by hand are counted in the bag's **Mined** tab and go into a free hotbar slot.
 Building stays unlimited: the counts are a record and do not go down. TNT does not mine.
 
+## Fences and stairs
+
+Fences join to neighbouring fences and gates. Stairs, including roof stairs, turn inner and outer
+corners when two runs meet. Both follow the neighbouring blocks, so nothing extra is saved.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.
@@ -97,3 +102,7 @@ The numbers at the top of the screen show frame rate, draw calls and memory. In 
 
 Each world is 256 x 256 blocks and 64 high, with up to 80 creatures. Undo remembers 80 steps,
 but not creatures, doors or lamps. Water does not flow, apart from the sea filling holes dug beside it.
+
+## Licence
+
+Apache License 2.0. See `LICENSE`. The Godot Engine has its own licence, in `THIRD_PARTY_NOTICES.md`.

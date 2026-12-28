@@ -13,6 +13,14 @@ const MODEL := 3
 
 const CATEGORIES := ["Blocks", "Furniture", "Nature", "Fun", "Mobs"]
 
+## Blocks whose shape depends on their neighbours.
+const STAIRS := 1
+const FENCE := 2
+const GATE := 3
+
+## Quarter turns in order: -Z, -X, +Z, +X. A model at rotation r has its back towards SIDES[r].
+const SIDES: Array[Vector3i] = [Vector3i(0, 0, -1), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(1, 0, 0)]
+
 const DIRS: Array[Vector3i] = [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 1, 0),
 	Vector3i(0, -1, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]
 
@@ -23,6 +31,7 @@ static var opaque := PackedByteArray()
 static var replaceable := PackedByteArray()
 static var needs_support := PackedByteArray()
 static var tall := PackedByteArray()
+static var joins := PackedByteArray()
 static var light := PackedByteArray()
 static var glow := PackedFloat32Array()
 static var tint: Array[Color] = []
@@ -59,6 +68,53 @@ static func rotate_offset(o: Vector3i, rot: int) -> Vector3i:
 	return o
 
 
+## Which entry of models / solids / bounds to use for a block. `neighbour` takes an
+## offset and returns [id, rotation]. Only stairs and fences ever differ from `rot`.
+static func shape(id: int, rot: int, neighbour: Callable) -> int:
+	rot &= 3
+	if joins[id] == STAIRS:
+		return _stair_shape(rot, neighbour)
+	if joins[id] == FENCE:
+		return _fence_shape(rot, neighbour)
+	return rot
+
+
+## Corner stairs are entries 4 + rot * 4 + (outer left, outer right, inner left, inner right).
+static func _stair_shape(rot: int, neighbour: Callable) -> int:
+	var back: Array = neighbour.call(SIDES[rot])
+	if joins[back[0]] == STAIRS:
+		var turn: int = (back[1] - rot) & 3
+		if turn & 1 and not _same_stair(neighbour.call(-SIDES[back[1] & 3]), rot):
+			return 4 + rot * 4 + (0 if turn == 1 else 1)
+	var front: Array = neighbour.call(-SIDES[rot])
+	if joins[front[0]] == STAIRS:
+		var turn: int = (front[1] - rot) & 3
+		if turn & 1 and not _same_stair(neighbour.call(SIDES[front[1] & 3]), rot):
+			return 4 + rot * 4 + (2 if turn == 1 else 3)
+	return rot
+
+
+static func _same_stair(n: Array, rot: int) -> bool:
+	return joins[n[0]] == STAIRS and n[1] & 3 == rot
+
+
+## A straight fence is entry 0 (along X) or 1 (along Z); junctions are 4 + side bits.
+static func _fence_shape(rot: int, neighbour: Callable) -> int:
+	var mask := 0
+	for k in 4:
+		var n: Array = neighbour.call(SIDES[k])
+		# gates only join along their own line
+		if joins[n[0]] == FENCE or (joins[n[0]] == GATE and (n[1] ^ k) & 1):
+			mask |= 1 << k
+	if mask == 0:
+		return rot
+	if mask & 0b0101 == 0:
+		return 0
+	if mask & 0b1010 == 0:
+		return 1
+	return 4 + mask
+
+
 static func _box(x0: float, y0: float, z0: float, x1: float, y1: float, z1: float,
 		color := "ffffff", tile_name := "plain", glowing := false) -> Array:
 	return [Vector3(x0, y0, z0) / 16.0, Vector3(x1, y1, z1) / 16.0,
@@ -90,6 +146,7 @@ static func _add(key: String, title: String, cat: String, o: Dictionary = {}) ->
 	needs_support.append(1 if o.get("support", false) else 0)
 	tall.append(1 if o.get("tall", false) else 0)
 	light.append(1 if o.get("light", false) else 0)
+	joins.append(o.get("connect", 0))
 	glow.append(2.0 if o.get("glow", false) else 0.0)
 	tint.append(Color(o.get("tint", "ffffff") as String))
 	ext.append(o.get("ext", Vector3i.ZERO))
@@ -126,12 +183,53 @@ static func _add(key: String, title: String, cat: String, o: Dictionary = {}) ->
 		elif mode:
 			col.append_array([lo.x, lo.y, lo.z, hi.x, hi.y, hi.z])
 		s.append(col)
+	for extra: Array in _extra_shapes(o):
+		var lo := Vector3(9, 9, 9)
+		var hi := Vector3(-9, -9, -9)
+		var col := PackedFloat32Array()
+		for b: Array in extra:
+			lo = lo.min(b[0])
+			hi = hi.max(b[1])
+			var top: float = maxf(b[1].y, 1.0) if o.connect == FENCE else b[1].y
+			col.append_array([b[0].x, b[0].y, b[0].z, b[1].x, top, b[1].z])
+		m.append(extra)
+		s.append(col)
+		bd.append(AABB(lo, hi - lo))
 	models.append(m)
 	solids.append(s)
 	bounds.append(bd)
 	if cat != "":
 		_item(key, title, cat, "block", id)
 	return id
+
+
+static func _extra_shapes(o: Dictionary) -> Array:
+	var out := []
+	if o.get("connect", 0) == STAIRS:
+		var low: Array = o.boxes[0]
+		var tile_name: String = TileFactory.NAMES[low[3]]
+		var col: String = (low[2] as Color).to_html(false)
+		var step := func(x0: float, z0: float, x1: float, z1: float) -> Array:
+			return _box(x0, 8, z0, x1, 16, z1, col, tile_name)
+		for rot in 4:
+			for upper: Array in [[step.call(0, 0, 8, 8)], [step.call(8, 0, 16, 8)],
+					[step.call(0, 0, 16, 8), step.call(0, 8, 8, 16)], [step.call(0, 0, 16, 8), step.call(8, 8, 16, 16)]]:
+				var boxes := [_spin(low, rot)]
+				for b: Array in upper:
+					boxes.append(_spin(b, rot))
+				out.append(boxes)
+	elif o.get("connect", 0) == FENCE:
+		# a centre post, plus rails and a picket towards each neighbour
+		var col: String = o.post
+		var arm := [_box(6.5, 4, 0, 9.5, 7, 6.5, col), _box(6.5, 10, 0, 9.5, 13, 6.5, col), _box(6.5, 0, 1, 9.5, 16, 4, col)]
+		for mask in 16:
+			var boxes := [_box(6.5, 0, 6.5, 9.5, 16, 9.5, col)]
+			for k in 4:
+				if mask & (1 << k):
+					for b: Array in arm:
+						boxes.append(_spin(b, k))
+			out.append(boxes)
+	return out
 
 
 static func _item(key: String, title: String, cat: String, type: String, id := 0) -> void:
@@ -173,7 +271,7 @@ static func _define() -> void:
 		var low := _box(0, 0, 0, 16, 8, 16, s[3], s[2])
 		var back := _box(0, 8, 0, 16, 16, 8, s[3], s[2])
 		_add(s[0] + "_slab", s[1] + " slab", B, {"boxes": [low]})
-		_add(s[0] + "_stairs", s[1] + " stairs", B, {"boxes": [low, back], "solid": [low, back]})
+		_add(s[0] + "_stairs", s[1] + " stairs", B, {"boxes": [low, back], "solid": [low, back], "connect": STAIRS})
 	for c: Array in [["white", "White", "f4f4f4"], ["grey", "Grey", "9ba1aa"], ["black", "Black", "2b2d33"],
 			["red", "Red", "d9443c"], ["orange", "Orange", "f08a34"], ["yellow", "Yellow", "f7cf46"],
 			["green", "Green", "4fae54"], ["cyan", "Cyan", "3fbfc4"], ["blue", "Blue", "3b6fd4"],
@@ -283,12 +381,12 @@ static func _define() -> void:
 	_add("cobble_path", "Cobble path", N, {"solid": false, "support": true, "boxes": [_box(1, 0, 1, 7, 1, 6, "ffffff", "stone"),
 		_box(9, 0, 2, 15, 1, 8, "ffffff", "stone"), _box(2, 0, 8, 8, 1, 14, "ffffff", "stone"), _box(10, 0, 10, 15, 1, 15, "ffffff", "stone")]})
 	for w: Array in [["fence", "Wood fence", wood], ["fence_white", "White fence", "f7f7f7"]]:
-		_add(w[0], w[1], N, {"tall": true, "solid": [_box(0, 0, 6, 16, 16, 10)], "boxes": [_box(1, 0, 6.5, 4, 16, 9.5, w[2]),
+		_add(w[0], w[1], N, {"tall": true, "connect": FENCE, "post": w[2], "solid": [_box(0, 0, 6, 16, 16, 10)], "boxes": [_box(1, 0, 6.5, 4, 16, 9.5, w[2]),
 			_box(12, 0, 6.5, 15, 16, 9.5, w[2]), _box(0, 4, 7.3, 16, 7, 8.7, w[2]), _box(0, 10, 7.3, 16, 13, 8.7, w[2])]})
-	_add("gate", "Garden gate", N, {"tall": true, "use": "swap:gate_open", "boxes": [_box(0, 1, 7, 16, 4, 9, wood),
+	_add("gate", "Garden gate", N, {"tall": true, "use": "swap:gate_open", "connect": GATE, "boxes": [_box(0, 1, 7, 16, 4, 9, wood),
 		_box(0, 11, 7, 16, 14, 9, wood), _box(0, 1, 6.8, 2.5, 15, 9.2, wood), _box(13.5, 1, 6.8, 16, 15, 9.2, wood),
 		_box(6.5, 4, 7, 9.5, 11, 9, wood)]})
-	_add("gate_open", "Garden gate", "", {"use": "swap:gate", "solid": false, "boxes": [_box(0, 1, 0, 2, 4, 8, wood),
+	_add("gate_open", "Garden gate", "", {"use": "swap:gate", "solid": false, "connect": GATE, "boxes": [_box(0, 1, 0, 2, 4, 8, wood),
 		_box(0, 11, 0, 2, 14, 8, wood), _box(0, 1, 0, 2, 15, 2.5, wood)]})
 	_add("street_lamp", "Street lamp", N, {"ext": Vector3i(0, 1, 0), "light": true, "boxes": [_box(5, 0, 5, 11, 2, 11, "30343d"),
 		_box(7, 2, 7, 9, 24, 9, "30343d"), _box(5, 24, 5, 11, 30, 11, "fff0b8", "plain", true), _box(4, 30, 4, 12, 32, 12, "30343d")]})

@@ -113,7 +113,12 @@ func build(snap: PackedByteArray, rots: Dictionary, lamp_list: PackedVector3Arra
 						if nid != id and opq[nid] == 0 and kinds[nid] != BlockDB.GLASS:
 							_water_side(f, Vector3(x, y, z), WATER_TOP if top else 1.0)
 				else:
-					model(solid, id, rots.get(base + (y | (x << 6) | (z << 14)), 0), Vector3(x, y, z))
+					var cell := base + (y | (x << 6) | (z << 14))
+					var shape: int = rots.get(cell, 0) & 3
+					if BlockDB.joins[id] != 0:
+						shape = BlockDB.shape(id, shape, func(o: Vector3i) -> Array:
+							return [snap[i + o.x * P + o.z * PP], rots.get(cell + (o.x << 6) + (o.z << 14), 0)])
+					model(solid, id, shape, Vector3(x, y, z))
 	for y: int in water:
 		_water_tops(water[y], y)
 

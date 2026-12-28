@@ -33,6 +33,7 @@ var _ghost: MeshInstance3D
 var _ghost_mat: ShaderMaterial
 var _line_mat: StandardMaterial3D
 var _ghost_item := -1
+var _ghost_shape := 0
 var _bursts: Array[CPUParticles3D] = []
 var _next_burst := 0
 
@@ -188,12 +189,13 @@ func place(item: Dictionary, ray: Array) -> bool:
 	var batch := []
 	world.place(spot, item.id, rot, batch)
 	_remember(batch)
+	player.unstick()
 	_after_place("place")
 	return true
 
 
 func _clear_of_player(spot: Vector3i, id: int, rot: int) -> bool:
-	var b: PackedFloat32Array = BlockDB.solids[id][rot]
+	var b: PackedFloat32Array = BlockDB.solids[id][world.shape_for(spot, id, rot)]
 	for k in range(0, b.size(), 6):
 		if player.body_overlaps(Vector3(spot) + Vector3(b[k], b[k + 1], b[k + 2]), Vector3(spot) + Vector3(b[k + 3], b[k + 4], b[k + 5])):
 			return false
@@ -510,7 +512,7 @@ func update_preview(item: Dictionary, show: bool) -> void:
 	if hit.is_empty():
 		return
 	if item.is_empty(): # empty hand: outline the block that would be dug
-		var target: AABB = BlockDB.bounds[hit.id][world.rot_at(hit.cell) & 3 if BlockDB.kind[hit.id] == BlockDB.MODEL else 0]
+		var target: AABB = BlockDB.bounds[hit.id][world.shape_at(hit.cell)]
 		_outline.transform = Transform3D(Basis.from_scale(target.size), Vector3(hit.cell) + target.position)
 		_line_mat.albedo_color = Color.WHITE
 		return
@@ -522,6 +524,7 @@ func update_preview(item: Dictionary, show: bool) -> void:
 			_ghost.mesh = Mesher.to_mesh([m.solid.arrays(), m.clear.arrays()], [_ghost_mat, _ghost_mat])
 		else:
 			_ghost.mesh = null
+		_ghost_shape = 0
 	var spot: Vector3i = hit.spot
 	var rot := rotation_for(item) if item.type == "block" else 0
 	var ok := World.inside(spot)
@@ -529,8 +532,19 @@ func update_preview(item: Dictionary, show: bool) -> void:
 	if item.type == "block":
 		ok = world.can_place(spot, item.id, rot) and _clear_of_player(spot, item.id, rot)
 		var turn := rot if BlockDB.kind[item.id] == BlockDB.MODEL else 0
-		_ghost.transform = Transform3D(Basis(Vector3.UP, turn * PI * 0.5), Vector3(spot) + Vector3(0.5, 0, 0.5))
-		box = BlockDB.bounds[item.id][turn]
+		if BlockDB.joins[item.id] != 0:
+			# show the corner the piece would form; that model is already turned
+			var shape := world.shape_for(spot, item.id, rot)
+			if shape != _ghost_shape or _ghost.mesh == null:
+				_ghost_shape = shape
+				var m := Mesher.new()
+				m.model(m.solid, item.id, shape, Vector3(-0.5, 0, -0.5))
+				_ghost.mesh = Mesher.to_mesh([m.solid.arrays()], [_ghost_mat])
+			_ghost.transform = Transform3D(Basis.IDENTITY, Vector3(spot) + Vector3(0.5, 0, 0.5))
+			box = BlockDB.bounds[item.id][shape]
+		else:
+			_ghost.transform = Transform3D(Basis(Vector3.UP, turn * PI * 0.5), Vector3(spot) + Vector3(0.5, 0, 0.5))
+			box = BlockDB.bounds[item.id][turn]
 	elif item.type == "tree":
 		box.size.y = 5.0
 	_outline.transform = Transform3D(Basis.from_scale(box.size), Vector3(spot) + box.position)

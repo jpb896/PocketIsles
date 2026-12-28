@@ -91,6 +91,19 @@ func rot_at(c: Vector3i) -> int:
 	return rots[chunk_of(i)].get(i, 0)
 
 
+## Model, collision and outline index for a block that is (or would be) at c.
+func shape_for(c: Vector3i, id: int, rot: int) -> int:
+	if BlockDB.kind[id] != BlockDB.MODEL:
+		return 0
+	if BlockDB.joins[id] == 0:
+		return rot & 3
+	return BlockDB.shape(id, rot, func(o: Vector3i) -> Array: return [id_at(c + o), rot_at(c + o)])
+
+
+func shape_at(c: Vector3i) -> int:
+	return shape_for(c, id_at(c), rot_at(c))
+
+
 ## Follows the hidden half of a bed or door back to the real block.
 func owner_of(c: Vector3i) -> Vector3i:
 	return c + BlockDB.DIRS[rot_at(c)] if id_at(c) == BlockDB.FILLER else c
@@ -279,7 +292,17 @@ func _dispatch() -> void:
 			_apply(ck, [[], []])
 			continue
 		sent += 1
-		_running[ck] = WorkerThreadPool.add_task(_job.bind(ck, snap, rots[ck].duplicate(), _lamps_near(origin), origin), true)
+		_running[ck] = WorkerThreadPool.add_task(_job.bind(ck, snap, _rots_near(ck), _lamps_near(origin), origin), true)
+
+
+func _rots_near(ck: int) -> Dictionary:
+	var out := rots[ck].duplicate()
+	var cx := ck & 15
+	var cz := (ck >> 4) & 15
+	for n: int in [ck - 1 if cx > 0 else -1, ck + 1 if cx < 15 else -1, ck - 16 if cz > 0 else -1, ck + 16 if cz < 15 else -1]:
+		if n >= 0:
+			out.merge(rots[n])
+	return out
 
 
 func _job(ck: int, snap: PackedByteArray, r: Dictionary, l: PackedVector3Array, origin: Vector3i) -> void:
@@ -426,7 +449,7 @@ func boxes_in(lo: Vector3, hi: Vector3) -> PackedFloat32Array:
 				if id == BlockDB.FILLER:
 					c = owner_of(c)
 					id = id_at(c)
-				var b: PackedFloat32Array = BlockDB.solids[id][0 if BlockDB.opaque[id] else rot_at(c) & 3]
+				var b: PackedFloat32Array = BlockDB.solids[id][shape_at(c)]
 				for k in range(0, b.size(), 6):
 					out.append_array([c.x + b[k], c.y + b[k + 1], c.z + b[k + 2], c.x + b[k + 3], c.y + b[k + 4], c.z + b[k + 5]])
 	return out
@@ -453,7 +476,7 @@ func ground_below(p: Vector3, depth := 3) -> float:
 		var c := owner_of(Vector3i(x, y - i, z))
 		var id := id_at(c)
 		if id > 1:
-			var b: PackedFloat32Array = BlockDB.solids[id][rot_at(c) & 3 if not BlockDB.opaque[id] else 0]
+			var b: PackedFloat32Array = BlockDB.solids[id][shape_at(c)]
 			if not b.is_empty():
 				return c.y + b[4]
 	return -1.0
@@ -476,7 +499,7 @@ func raycast(from: Vector3, dir: Vector3, reach: float, hit_water := false) -> D
 		if id != 0 and (BlockDB.kind[id] != BlockDB.WATER or hit_water):
 			var o := owner_of(c)
 			var oid := id_at(o)
-			var box: AABB = BlockDB.bounds[oid][rot_at(o) & 3 if BlockDB.kind[oid] == BlockDB.MODEL else 0]
+			var box: AABB = BlockDB.bounds[oid][shape_at(o)]
 			var hit := _ray_box(from - Vector3(o), dir, box)
 			if hit.w >= 0.0 and hit.w <= reach:
 				var n := Vector3i(roundi(hit.x), roundi(hit.y), roundi(hit.z))
