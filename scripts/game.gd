@@ -7,6 +7,7 @@ const UNDO_LIMIT := 80
 const FUSE := 2.2
 
 signal message(text: String)
+signal collected(key: String)
 
 var meta := {}
 var world := World.new()
@@ -16,6 +17,7 @@ var sfx: Sfx
 var time_index := 0
 var spin := 0 ## extra quarter turns from the Rotate button
 var changed := false
+var mined := {} ## item key -> how many have been dug up in this world
 
 var _mats: Array[ShaderMaterial] = []
 var _mob_mat: ShaderMaterial
@@ -23,6 +25,7 @@ var _sky_mat: ShaderMaterial
 var _sky: Node3D
 var _clouds: MeshInstance3D
 var _undo: Array = []
+var _mined_steps: Array = [] ## [undo batch, item key], so undo takes the count back
 var _primed: Array[Dictionary] = []
 var _tnt_mesh := {}
 var _outline: MeshInstance3D
@@ -45,6 +48,10 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 	_mats = block_mats
 	_mob_mat = mob_mat
 	var fresh := not data.has("cells")
+	var saved_mined: Dictionary = data.get("mined", {})
+	for k: String in saved_mined:
+		if BlockDB.item_by_key.has(k):
+			mined[k] = int(saved_mined[k])
 	add_child(world)
 	world.setup(Terrain.generate(meta.type, meta.seed), _mats)
 	SaveManager.apply(data, world)
@@ -83,6 +90,7 @@ func save_data(hotbar: Array, slot: int) -> Dictionary:
 	d["time"] = time_index
 	d["hotbar"] = hotbar
 	d["slot"] = slot
+	d["mined"] = mined.duplicate()
 	return d
 
 
@@ -230,9 +238,31 @@ func erase(ray: Array, item: Dictionary) -> bool:
 	burst(Vector3(hit.cell) + Vector3(0.5, 0.5, 0.5), _color_of(hit.id), 8)
 	world.remove(hit.cell, batch)
 	_remember(batch)
+	_collect(BlockDB.item_for(hit.id), batch)
 	sfx.play("break", randf_range(0.9, 1.15))
 	changed = true
 	return true
+
+
+func _collect(key: String, batch: Array) -> void:
+	if key == "" or batch.is_empty():
+		return
+	mined[key] = mined.get(key, 0) + 1
+	_mined_steps.append([batch, key])
+	if _mined_steps.size() > UNDO_LIMIT:
+		_mined_steps.pop_front()
+	collected.emit(key)
+
+
+func _uncollect(batch: Array) -> void:
+	for i in range(_mined_steps.size() - 1, -1, -1):
+		if is_same(_mined_steps[i][0], batch):
+			var key: String = _mined_steps[i][1]
+			_mined_steps.remove_at(i)
+			if mined.has(key):
+				mined[key] -= 1
+				if mined[key] <= 0:
+					mined.erase(key)
 
 
 func _color_of(id: int) -> Color:
@@ -309,6 +339,7 @@ func undo() -> bool:
 		message.emit("Nothing to undo")
 		return false
 	var batch: Array = _undo.pop_back()
+	_uncollect(batch)
 	for k in range(_primed.size() - 1, -1, -1): # also puts out fuses lit by that step
 		if is_same(_primed[k].batch, batch):
 			_primed[k].node.queue_free()
@@ -473,10 +504,15 @@ func _build_preview() -> void:
 ## Shows where the held item would go: see-through copy plus an outline that is
 ## white when it fits and red when it does not.
 func update_preview(item: Dictionary, show: bool) -> void:
-	var hit := aim(center_ray()) if show and not item.is_empty() else {}
+	var hit := aim(center_ray()) if show else {}
 	_outline.visible = not hit.is_empty()
-	_ghost.visible = _outline.visible
+	_ghost.visible = _outline.visible and not item.is_empty()
 	if hit.is_empty():
+		return
+	if item.is_empty(): # empty hand: outline the block that would be dug
+		var target: AABB = BlockDB.bounds[hit.id][world.rot_at(hit.cell) & 3 if BlockDB.kind[hit.id] == BlockDB.MODEL else 0]
+		_outline.transform = Transform3D(Basis.from_scale(target.size), Vector3(hit.cell) + target.position)
+		_line_mat.albedo_color = Color.WHITE
 		return
 	if _ghost_item != item.index:
 		_ghost_item = item.index

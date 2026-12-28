@@ -47,6 +47,12 @@ static func setup() -> void:
 	_define()
 
 
+## The bag item you get for digging up this block, or "" for none.
+static func item_for(id: int) -> String:
+	var key := keys[id].trim_suffix("_open").trim_suffix("_off")
+	return key if item_by_key.has(key) else ""
+
+
 static func rotate_offset(o: Vector3i, rot: int) -> Vector3i:
 	for i in rot:
 		o = Vector3i(o.z, o.y, -o.x)

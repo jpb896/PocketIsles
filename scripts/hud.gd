@@ -7,6 +7,7 @@ const SLOTS := 9
 const TAP_TIME := 0.28
 const TAP_MOVE := 14.0
 const REPEAT := 0.17
+const HOLD_TO_EMPTY := 0.6
 const STICK := 78.0
 const INK := Color(1, 1, 1, 0.95)
 const PANEL := Color(0.09, 0.12, 0.2, 0.5)
@@ -44,10 +45,11 @@ func start(g: Game, saved_bar: Array, saved_slot: int) -> void:
 	game = g
 	hotbar = ["grass", "planks", "stone_brick", "glass", "door", "tree_oak", "n_cyan", "tnt", "mob_cat"]
 	for i in mini(saved_bar.size(), SLOTS):
-		if BlockDB.item_by_key.has(saved_bar[i]):
+		if saved_bar[i] == "" or BlockDB.item_by_key.has(saved_bar[i]):
 			hotbar[i] = saved_bar[i]
 	slot = clampi(saved_slot, 0, SLOTS - 1)
 	game.message.connect(toast)
+	game.collected.connect(collect)
 	game.player.fly_changed.connect(queue_redraw)
 	set_active(true)
 
@@ -67,19 +69,45 @@ func set_active(on: bool) -> void:
 	queue_redraw()
 
 
+## The item in the lit slot, or {} for an empty hand.
 func held() -> Dictionary:
-	return BlockDB.item_by_key[hotbar[slot]]
+	return BlockDB.item_by_key.get(hotbar[slot], {})
 
 
 func select(i: int) -> void:
 	slot = posmod(i, SLOTS)
-	toast(held().name)
+	toast(held().get("name", "Empty hand"))
 	game.sfx.play("tap")
 
 
 func put_in_slot(key: String) -> void:
 	hotbar[slot] = key
+	game.changed = true
 	toast(held().name)
+
+
+func empty_slot(i: int) -> void:
+	hotbar[i] = ""
+	game.changed = true
+	queue_redraw()
+
+
+func empty_all() -> void:
+	for i in SLOTS:
+		empty_slot(i)
+
+
+## A dug-up item goes into a free slot, unless the hotbar already has it.
+func collect(key: String) -> void:
+	if not key in hotbar:
+		var free := -1
+		for i in SLOTS:
+			# fill the hand last, so digging with an empty hand stays that way
+			if hotbar[i] == "" and (free < 0 or free == slot):
+				free = i
+		if free >= 0:
+			hotbar[free] = key
+	toast("+1 %s (%d)" % [BlockDB.item_by_key[key].name, game.mined[key]])
 
 
 func toast(text: String) -> void:
@@ -134,8 +162,9 @@ func _shown(b: String) -> bool:
 
 func _press(i: int, p: Vector2) -> void:
 	if _bar.grow(6).has_point(p):
-		_fingers[i] = {"role": "ui", "start": p, "time": 0.0, "moved": true}
-		select(clampi(int((p.x - _bar.position.x) / _bar.size.x * SLOTS), 0, SLOTS - 1))
+		var n := clampi(int((p.x - _bar.position.x) / _bar.size.x * SLOTS), 0, SLOTS - 1)
+		_fingers[i] = {"role": "slot", "slot": n, "start": p, "time": 0.0, "moved": false}
+		select(n)
 		return
 	if _bag.grow(8).has_point(p):
 		game.sfx.play("tap")
@@ -278,6 +307,11 @@ func _process(dt: float) -> void:
 		f.time += dt
 		jump = jump or f.role == "jump"
 		down = down or f.role == "down"
+		if f.role == "slot" and not f.moved and f.time > HOLD_TO_EMPTY:
+			f.role = "ui"
+			if hotbar[f.slot] != "":
+				empty_slot(f.slot)
+				toast("Slot emptied")
 		# press and hold on the world to clear blocks under the finger
 		if f.role in ["look", "stick"] and not f.moved and f.time > 0.42:
 			f.time = 0.42 - REPEAT
@@ -296,7 +330,7 @@ func _process(dt: float) -> void:
 		if _hold[b] <= 0.0:
 			_hold[b] = REPEAT
 			if b == "place":
-				if held().type == "block":
+				if held().get("type", "") == "block":
 					game.place(held(), game.center_ray())
 			else:
 				game.erase(game.center_ray(), held())
@@ -346,6 +380,8 @@ func _draw_bar() -> void:
 	for i in SLOTS:
 		var r := Rect2(_bar.position + Vector2(i * cell, 0), Vector2(cell, cell)).grow(-3)
 		_pill(r, LIT if i == slot else Color(1, 1, 1, 0.12), 12)
+		if hotbar[i] == "":
+			continue
 		draw_texture_rect_region(IconBaker.texture, r.grow(-3), IconBaker.region(BlockDB.item_by_key[hotbar[i]].index))
 	_pill(_bag.grow(6), PANEL, 16)
 	_pill(_bag.grow(-1), Color(1, 0.72, 0.2, 0.95), 14)

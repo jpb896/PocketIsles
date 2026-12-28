@@ -51,6 +51,7 @@ func _ready() -> void:
 	stats.visible = false
 	ui.add_child(stats)
 	menus = Menus.new()
+	menus.hud = hud
 	ui.add_child(menus)
 	menus.settings.merge(SaveManager.load_settings(), true)
 	menus.play_world.connect(open_world)

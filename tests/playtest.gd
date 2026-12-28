@@ -200,10 +200,93 @@ func run() -> void:
 	check("reload keeps animals, flying, hotbar", g.mobs.list.size() == nm and p.flying and hud.hotbar[hud.slot] == "sofa")
 	check("reload keeps rotation", w.rot_at(base + Vector3i(2, 0, 2)) == 1)
 	print("save size KB ", FileAccess.get_file_as_bytes(SaveManager.DIR + "/test1.json").size() / 1024)
+	await v011(base)
 	await scene(base)
 	print("failures: ", fails)
 	main.leave_world(); SaveManager.delete_world("test1")
 	quit(fails)
+
+func press_button(text: String) -> bool:
+	await frames(3)
+	for b: Button in main.menus.find_children("*", "Button", true, false):
+		if b.text == text and not b.is_queued_for_deletion() and b.is_visible_in_tree():
+			await tap(b.get_global_rect().get_center())
+			return true
+	return false
+
+## New in 0.1.1: emptying the hotbar, placing stone from the bag, and mining.
+func v011(base: Vector3i) -> void:
+	var g: Game = main.game; var w: World = g.world; var p: Player = g.player; var hud: Hud = main.hud
+	var stone := BlockDB.id_of("stone")
+	for x in range(-2, 3):
+		for z in range(-4, 3):
+			for y in 4: w.write(World.at(base.x + x, base.y + y, base.z + z), 0)
+			w.write(World.at(base.x + x, base.y - 1, base.z + z), BlockDB.id_of("grass"))
+	p.flying = false; p.third_person = false; g.mobs.list.clear()
+	p.pos = Vector3(base) + Vector3(0.5, 0, 0.5); p.vel = Vector3.ZERO; p.yaw = 0; p.pitch = -0.6
+	g.mined.clear(); await frames(5)
+	# pick Stone with real taps, then build it
+	hud.select(0)
+	await tap(hud._bag.get_center())
+	main.menus.category = "Blocks"; main.menus.show_bag()
+	check("Stone is in the Blocks tab", await press_button("Stone"))
+	check("tapping it fills the slot", hud.hotbar[0] == "stone", hud.hotbar[0])
+	await frames(3)
+	var spot: Vector3i = g.aim(g.center_ray()).spot
+	await tap(hud._buttons.place[0])
+	check("stone can be placed", w.id_at(spot) == stone)
+	w.write(World.at(spot.x, spot.y, spot.z), 0)
+	# empty the bar
+	await tap(hud._bag.get_center())
+	await press_button("Empty slot")
+	check("Empty slot button", hud.hotbar[0] == "" and hud.hotbar[1] != "")
+	await press_button("Empty all")
+	check("Empty all button", hud.hotbar.count("") == 9)
+	await shot("14_empty_bag")
+	await press_button("Close"); await frames(3)
+	var n := w.edits.size()
+	var before := w.data.duplicate()
+	await tap(hud._buttons.place[0]); await tap(Vector2(700, 420))
+	check("empty hand builds nothing", w.data == before)
+	# mine underground stone
+	var ground := base + Vector3i(0, -1, -2)
+	w.write(World.at(ground.x, ground.y, ground.z), stone)
+	p.pitch = atan2(-2.1, 2.0); await frames(3)
+	var target: Vector3i = g.aim(g.center_ray()).cell
+	var key := BlockDB.item_for(w.id_at(target))
+	await tap(hud._buttons.break[0])
+	check("mining counts the block", g.mined.get(key, 0) == 1, g.mined)
+	check("mined item goes to a slot other than the hand", key in hud.hotbar and hud.held().is_empty(), hud.hotbar)
+	await tap(hud._buttons.undo[0])
+	check("undo takes the count back", not g.mined.has(key))
+	await tap(hud._buttons.break[0])
+	# full bar: still counted, nothing overwritten
+	for i in 9: hud.hotbar[i] = "grass" if i else "planks"
+	g._collect("sand", [1, 0])
+	check("full hotbar is left alone", not "sand" in hud.hotbar and g.mined.sand == 1)
+	check("mined variants map to the bag item", BlockDB.item_for(BlockDB.id_of("door_open")) == "door" and BlockDB.item_for(BlockDB.id_of("tv_off")) == "tv")
+	# hold a slot to empty it
+	var at: Vector2 = hud._bar.position + Vector2(33, 33)
+	touch(4, at, true); await secs(0.9); touch(4, at, false); await frames(2)
+	check("holding a slot empties it", hud.hotbar[0] == "" and hud.hotbar[1] == "grass")
+	# save and reload
+	main.leave_world(); await frames(5)
+	main.open_world(SaveManager.load_world("test1"))
+	while main._loading: await process_frame
+	g = main.game
+	check("empty slots and mined list survive reload", hud.hotbar[0] == "" and g.mined.get("sand", 0) == 1 and g.mined.has(key), [hud.hotbar, g.mined])
+	await tap(hud._bag.get_center())
+	main.menus.category = "Mined"; main.menus.show_bag(); await shot("15_mined")
+	await press_button("Remove items"); await press_button("Sand x1")
+	check("remove one mined item", not g.mined.has("sand") and g.mined.has(key))
+	await press_button("Clear list")
+	check("clear mined list", g.mined.is_empty())
+	await press_button("Close")
+	# a 0.1.0 save has no mined list
+	var old := SaveManager.load_world("test1"); old.erase("mined")
+	main.leave_world(); await frames(3); main.open_world(old)
+	while main._loading: await process_frame
+	check("0.1.0 save opens", main.game.mined.is_empty())
 
 func scene(b: Vector3i) -> void:
 	var g: Game = main.game; var w: World = g.world; var p: Player = g.player

@@ -11,9 +11,12 @@ signal setting_changed
 
 const VIEW := [64, 96, 128, 176]
 const RES := [50, 60, 70, 85, 100]
+const MINED := "Mined"
 
 var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true}
 var category: String = BlockDB.CATEGORIES[0]
+var hud: Hud
+var removing := false ## Mined tab: tapping an item throws it away
 
 var _screen: Control
 var _after_settings := Callable()
@@ -236,12 +239,13 @@ func show_loading(world_name: String) -> ProgressBar:
 
 func show_bag() -> void:
 	_open(Color(0, 0, 0, 0.35))
-	var v := _panel(1080, 640)
+	var v := _panel(1100, 730)
 	var tabs := HBoxContainer.new()
 	v.add_child(tabs)
-	for c: String in BlockDB.CATEGORIES:
+	for c: String in BlockDB.CATEGORIES + [MINED]:
 		var b := _button(tabs, c, func() -> void:
 			category = c
+			removing = false
 			show_bag(), Color("2f6fd6") if c == category else Color("39435c"))
 		b.size_flags_horizontal = SIZE_EXPAND_FILL
 	_button(tabs, "Close", func() -> void: resume.emit(), Color("5a3a48"))
@@ -250,28 +254,84 @@ func show_bag() -> void:
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.scroll_deadzone = 12
 	v.add_child(scroll)
-	var grid := GridContainer.new()
-	grid.columns = 8
-	grid.size_flags_horizontal = SIZE_EXPAND_FILL
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	scroll.add_child(grid)
-	for it in BlockDB.items:
-		if it.cat != category:
-			continue
-		var b := _button(grid, it.name, func() -> void: picked.emit(it.key), Color("26304a"))
+	var mined: Dictionary = hud.game.mined
+	if category == MINED and mined.is_empty():
+		_label(scroll, "Nothing mined yet. Blocks you clear by hand are listed here.", 24, Color("b8c6e0"))
+	else:
+		var grid := GridContainer.new()
+		grid.columns = 8
+		grid.size_flags_horizontal = SIZE_EXPAND_FILL
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 8)
+		scroll.add_child(grid)
+		for it in BlockDB.items:
+			if category == MINED:
+				if mined.has(it.key):
+					_item_button(grid, it, "%s x%d" % [it.name, mined[it.key]])
+			elif it.cat == category:
+				_item_button(grid, it, it.name)
+	if category == MINED and not mined.is_empty():
+		var tools := HBoxContainer.new()
+		v.add_child(tools)
+		_button(tools, "Tap an item to remove it" if removing else "Remove items", func() -> void:
+			removing = not removing
+			show_bag(), Color("c0433c") if removing else Color("44506b")).size_flags_horizontal = SIZE_EXPAND_FILL
+		_button(tools, "Clear list", func() -> void:
+			mined.clear()
+			removing = false
+			hud.game.changed = true
+			show_bag(), Color("5a3a48"))
+	_bag_hotbar(v)
+
+
+func _item_button(grid: GridContainer, it: Dictionary, text: String) -> void:
+	var b := _button(grid, text, func() -> void:
+		if category == MINED and removing:
+			hud.game.mined.erase(it.key)
+			hud.game.changed = true
+			show_bag()
+		else:
+			picked.emit(it.key), Color("26304a"))
+	for state: String in ["normal", "hover", "pressed"]:
+		b.add_theme_stylebox_override(state, box(Color("3a7ce6") if state == "pressed" else Color("26304a"), 14, 6))
+	b.icon = IconBaker.icon(it.index)
+	b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+	b.add_theme_font_size_override("font_size", 16)
+	b.add_theme_constant_override("icon_max_width", 80)
+	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.clip_text = true
+	b.custom_minimum_size = Vector2(118, 134)
+	b.size_flags_horizontal = SIZE_EXPAND_FILL
+	b.mouse_filter = MOUSE_FILTER_PASS
+
+
+## The hotbar inside the bag: choose a slot to fill, or empty it.
+func _bag_hotbar(parent: Node) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	parent.add_child(row)
+	for i in Hud.SLOTS:
+		var b := _button(row, "", func() -> void:
+			hud.slot = i
+			show_bag())
+		var col := Color("2e9efa") if i == hud.slot else Color("39435c")
 		for state: String in ["normal", "hover", "pressed"]:
-			b.add_theme_stylebox_override(state, box(Color("3a7ce6") if state == "pressed" else Color("26304a"), 14, 6))
-		b.icon = IconBaker.icon(it.index)
+			b.add_theme_stylebox_override(state, box(col, 12, 4))
+		b.custom_minimum_size = Vector2(68, 68)
+		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
-		b.add_theme_font_size_override("font_size", 16)
-		b.add_theme_constant_override("icon_max_width", 80)
-		b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		b.clip_text = true
-		b.custom_minimum_size = Vector2(118, 134)
-		b.size_flags_horizontal = SIZE_EXPAND_FILL
-		b.mouse_filter = MOUSE_FILTER_PASS
+		if hud.hotbar[i] != "":
+			b.icon = IconBaker.icon(BlockDB.item_by_key[hud.hotbar[i]].index)
+	var gap := Control.new()
+	gap.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(gap)
+	_button(row, "Empty slot", func() -> void:
+		hud.empty_slot(hud.slot)
+		show_bag(), Color("5a3a48")).name = "EmptySlot"
+	_button(row, "Empty all", func() -> void:
+		hud.empty_all()
+		show_bag(), Color("5a3a48")).name = "EmptyAll"
 
 
 func show_pause(world_name: String) -> void:
@@ -294,6 +354,8 @@ func _show_help(world_name: String) -> void:
 			"Tap doors, lamps, beds, seats, speakers and animals to use them.",
 			"Tap TNT to light it. Undo puts everything back.",
 			"The orange button opens the bag. What you pick goes in the lit slot.",
+			"Hold a hotbar slot to empty it, or use Empty slot and Empty all in the bag.",
+			"Blocks you clear by hand are mined: see the Mined tab in the bag.",
 			"Hold Water and clear to scoop water out."]:
 		_label(v, line, 22, Color("dbe5f7")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_button(v, "Back", show_pause.bind(world_name))

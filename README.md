@@ -25,7 +25,16 @@ Uninstalling the game deletes its worlds. Installing a newer version over the to
 | Curved arrow (top) | Z | Undo |
 | Turning arrow | R | Rotate the next item |
 | Orange button | E | Open the bag |
+| Hold a hotbar slot | | Empty that slot |
 | Person / sun | V / T | Third-person view / time of day |
+
+## Emptying and mining
+
+In the bag, tap a slot along the bottom, then pick an item for it, or press **Empty slot** or **Empty all**.
+With an empty hand nothing gets built.
+
+Blocks you clear by hand are counted in the bag's **Mined** tab and go into a free hotbar slot.
+Building stays unlimited: the counts are a record and do not go down. TNT does not mine.
 
 ## Open the project in Godot
 
