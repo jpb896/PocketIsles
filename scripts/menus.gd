@@ -326,9 +326,11 @@ func _item_button(grid: GridContainer, it: Dictionary, text: String) -> void:
 	b.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	b.add_theme_font_size_override("font_size", 16)
 	b.add_theme_constant_override("icon_max_width", 80)
-	b.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART # "Dark red brick stairs" needs two lines
 	b.clip_text = true
-	b.custom_minimum_size = Vector2(118, 134)
+	b.add_theme_constant_override("line_spacing", -2)
+	b.add_theme_constant_override("icon_max_width", 72)
+	b.custom_minimum_size = Vector2(118, 140)
 	b.size_flags_horizontal = SIZE_EXPAND_FILL
 	b.mouse_filter = MOUSE_FILTER_PASS
 

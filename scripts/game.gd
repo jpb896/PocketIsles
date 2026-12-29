@@ -393,6 +393,16 @@ func use(ray: Array) -> bool:
 			sfx.tune()
 			burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color("b98cff"), 8)
 			return true
+		"eat":
+			burst(Vector3(c) + Vector3(0.5, 0.3, 0.5), _color_of(hit.id), 8)
+			sfx.play("pop", 0.8)
+			message.emit("Yum!")
+			if not meta.explore: # in Explore the food stays for next time
+				var bite := []
+				world.remove(c, bite)
+				_remember(bite)
+				changed = true
+			return true
 		"confetti":
 			for col: String in ["ff5a5a", "ffd84a", "4dd68a", "4aa8ff", "d98cff"]:
 				burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color(col), 12)

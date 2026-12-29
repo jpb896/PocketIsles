@@ -6,7 +6,8 @@ const NAMES := ["plain", "grass_top", "grass_side", "dirt", "stone", "cobble", "
 	"log_side", "log_top", "leaves", "brick", "stone_brick", "marble", "glass", "water", "ice",
 	"snow", "roof", "asphalt", "gravel", "tnt_side", "tnt_top", "pad", "books", "hay", "pumpkin",
 	"cactus", "metal", "checker", "blossom", "confetti",
-	"crack1", "crack2", "crack3", "crack4"]
+	"crack1", "crack2", "crack3", "crack4",
+	"brick_plain", "planks_plain", "obsidian"]
 
 static var texture: Texture2DArray
 static var detailed: Texture2DArray
@@ -308,6 +309,17 @@ static func _pixel(tile: String, x: int, y: int, n: float, m: float) -> Color:
 			return Color("f7f4ff")
 		"crack1", "crack2", "crack3", "crack4":
 			return Color(0.05, 0.03, 0.02, 0.8) if _cracked(x, y, tile.right(1).to_int()) else Color(0, 0, 0, 0)
+		"brick_plain":
+			var row := y / 4
+			if y % 4 == 3 or (x + (row % 2) * 4) % 8 == 7:
+				return _shade("ffffff", 0.66)
+			return _shade("ffffff", 0.82 + _n[row * 16 + ((x + (row % 2) * 4) / 8)] * 0.18)
+		"planks_plain":
+			if y % 4 == 3 or (x == (5 if (y / 4) % 2 == 0 else 12)):
+				return _shade("ffffff", 0.68)
+			return _shade("ffffff", 0.88 + _n[(y / 4) * 16 + (x / 4)] * 0.1 + n * 0.03)
+		"obsidian":
+			return _shade("6a4a8c", 0.9) if m > 0.86 else _shade("2a1f3a", 0.8 + n * 0.3 + m * 0.2)
 	return Color.MAGENTA
 
 

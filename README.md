@@ -69,6 +69,12 @@ signed by a paid developer account, so Windows and macOS warn the first time. On
 Use a bed to sleep: from sunset or night you wake in the morning, and a daytime nap wakes you at night.
 **Settings** has **Detailed textures** (off by default): 32x32 block textures and glinting water.
 
+## New in the bag
+
+More bricks, planks, obsidian, dark marble and black roofing, each with slabs and stairs (the **Shapes**
+tab, with pillars and windows), dark glass, two doors, a metal fence, a fireplace, piano and shelf, farm
+equipment, and **Food**: place it, then tap it to eat.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.
