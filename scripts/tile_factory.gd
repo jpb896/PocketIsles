@@ -7,7 +7,8 @@ const NAMES := ["plain", "grass_top", "grass_side", "dirt", "stone", "cobble", "
 	"snow", "roof", "asphalt", "gravel", "tnt_side", "tnt_top", "pad", "books", "hay", "pumpkin",
 	"cactus", "metal", "checker", "blossom", "confetti",
 	"crack1", "crack2", "crack3", "crack4",
-	"brick_plain", "planks_plain", "obsidian"]
+	"brick_plain", "planks_plain", "obsidian",
+	"gem", "sandstone"]
 
 static var texture: Texture2DArray
 static var detailed: Texture2DArray
@@ -320,6 +321,17 @@ static func _pixel(tile: String, x: int, y: int, n: float, m: float) -> Color:
 			return _shade("ffffff", 0.88 + _n[(y / 4) * 16 + (x / 4)] * 0.1 + n * 0.03)
 		"obsidian":
 			return _shade("6a4a8c", 0.9) if m > 0.86 else _shade("2a1f3a", 0.8 + n * 0.3 + m * 0.2)
+		"gem": # cut facets, tinted per gem
+			var rim := mini(mini(x, y), mini(15 - x, 15 - y))
+			if rim < 3: # bevel: lit from the top left
+				return _shade("ffffff", 0.98 if mini(x, y) == rim else 0.62)
+			if (x == 5 and y >= 4 and y <= 7) or (y == 4 and x >= 5 and x <= 8):
+				return Color.WHITE
+			return _shade("ffffff", 0.9 if x + y < 15 else 0.76)
+		"sandstone":
+			if y == 0 or y == 15:
+				return _shade("e2c684", 1.06)
+			return _shade("e2c684", (0.82 if y % 5 == 4 else 0.94) + n * 0.07)
 	return Color.MAGENTA
 
 

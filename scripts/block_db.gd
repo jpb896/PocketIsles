@@ -327,6 +327,18 @@ static func _define() -> void:
 			["blue", "Blue", "4a86ff"], ["pink", "Pink", "ff62d0"]]:
 		_add("n_" + c[0], c[1] + " neon", B, {"tint": c[2], "glow": true, "light": true})
 
+	for c: Array in [["red", "Red", "ff4a4a"], ["orange", "Orange", "ff9a3c"], ["yellow", "Yellow", "ffe84a"],
+			["green", "Green", "55d870"], ["purple", "Purple", "a66ae8"], ["black", "Black", "26282e"]]:
+		_add("glass_" + c[0], c[1] + " glass", B, {"tile": "glass", "kind": GLASS, "tint": c[2]})
+	_add("gold", "Gold block", B, {"tile": "metal", "tint": "ffd23e"})
+	_add("copper", "Copper block", B, {"tile": "metal", "tint": "e0875a"})
+	for c: Array in [["diamond", "Diamond", "7ee8ec"], ["emerald", "Emerald", "3fd77a"], ["ruby", "Ruby", "ee4a62"],
+			["amethyst", "Amethyst", "b07cf0"]]:
+		_add(c[0], c[1] + " block", B, {"tile": "gem", "tint": c[2]})
+	_add("mossy_cobble", "Mossy cobblestone", B, {"tile": "cobble", "tint": "a8c496"})
+	_add("sandstone", "Sandstone", B, {"tile": "sandstone"})
+	_shapes("sandstone", "Sandstone", "sandstone", "ffffff")
+
 	var F := "Furniture"
 	var wood := "b98552"
 	_add("bed", "Bed", F, {"ext": Vector3i(0, 0, -1), "use": "sleep", "boxes": [
@@ -413,6 +425,21 @@ static func _define() -> void:
 	_add("shelf", "Wall shelf", F, {"solid": false, "boxes": [_box(1, 7, 0, 15, 8.5, 6, "b98552", "planks"),
 		_box(2, 8.5, 1, 5, 13, 4, "c94a4a"), _box(5.2, 8.5, 1, 7, 12, 4, "4a7fc9"), _box(10, 8.5, 1.5, 13, 11, 4.5, "e8e0d0")]})
 
+	_add("teddy", "Teddy bear", F, {"boxes": [_box(5, 0, 6, 11, 7, 11, "b9804c"), _box(4.5, 7, 5.5, 11.5, 13, 11.5, "b9804c"),
+		_box(4, 12, 7, 6, 15, 9, "a06c3c"), _box(10, 12, 7, 12, 15, 9, "a06c3c"), _box(6.5, 8, 11.5, 9.5, 10, 12.5, "f0d8b0"),
+		_box(6, 10.5, 11.5, 7, 11.5, 11.8, "222222"), _box(9, 10.5, 11.5, 10, 11.5, 11.8, "222222"),
+		_box(3, 3, 8, 5, 7, 10, "a06c3c"), _box(11, 3, 8, 13, 7, 10, "a06c3c"),
+		_box(4, 0, 10, 7, 2.5, 14, "a06c3c"), _box(9, 0, 10, 12, 2.5, 14, "a06c3c")]})
+	_add("globe", "Globe", F, {"boxes": [_box(5, 0, 5, 11, 1, 11, "8a5d38"), _box(7.4, 1, 7.4, 8.6, 4, 8.6, "8a5d38"),
+		_box(4.5, 4, 4.5, 11.5, 11, 11.5, "3f8fe0"), _box(5.5, 7, 11.5, 8.5, 10, 11.8, "5fae5a"),
+		_box(11.5, 5, 6, 11.8, 8, 9, "5fae5a"), _box(6, 11, 6, 9, 11.3, 9, "5fae5a")]})
+	_add("washer", "Washing machine", F, {"boxes": [_box(1, 0, 1, 15, 15, 14, "eef2f5"), _box(4, 3, 14, 12, 11, 14.6, "8a929b"),
+		_box(5, 4, 14.6, 11, 10, 15, "78c8f0"), _box(2, 12, 14, 7, 14, 14.4, "c9ced4"), _box(11, 12, 14, 13, 14, 14.6, "4a86d8")]})
+	_add("aquarium", "Aquarium", F, {"light": true, "boxes": [_box(1, 0, 3, 15, 2, 13, "33363e"), _box(1, 2, 3, 15, 3, 13, "e8d490"),
+		_box(1, 3, 3, 15, 11, 4, "5ab4e8"), _box(1, 2, 12, 2, 12, 13, "33363e"), _box(14, 2, 12, 15, 12, 13, "33363e"),
+		_box(3, 6, 7, 6, 8, 9, "f08a34", "plain", true), _box(9, 8, 8, 12, 10, 10, "f7cf46", "plain", true),
+		_box(12, 3, 6, 13, 8, 7, "3f8f3a"), _box(1, 11, 3, 15, 12, 4, "33363e")]})
+
 	var N := "Nature"
 	for t: Array in [["oak", "Oak tree"], ["pine", "Pine tree"], ["palm", "Palm tree"], ["cherry", "Cherry tree"]]:
 		_item("tree_" + t[0], t[1], N, "tree")
@@ -482,6 +509,37 @@ static func _define() -> void:
 		_box(11.5, 7, 3, 13, 11, 13, "3f74cf"), _box(4.5, 7, 11.5, 11.5, 11, 13, "3f74cf"), _box(4.5, 7, 3, 11.5, 11, 4.5, "3f74cf"),
 		_box(6.5, 0, 11, 9.5, 5, 15, "2b2d33"), _box(3.5, 0, 3, 5, 5, 4.5, "7a5434"), _box(11, 0, 3, 12.5, 5, 4.5, "7a5434"),
 		_box(3.5, 8, 0, 5, 9, 3, "7a5434"), _box(11, 8, 0, 12.5, 9, 3, "7a5434")]})
+
+	_add("snowman", "Snowman", N, {"ext": Vector3i(0, 1, 0), "boxes": [_box(2, 0, 2, 14, 11, 14, "fbfdff", "snow"),
+		_box(3.5, 11, 3.5, 12.5, 19, 12.5, "fbfdff", "snow"), _box(4.5, 19, 4.5, 11.5, 26, 11.5, "fbfdff", "snow"),
+		_box(5.5, 23, 11.5, 6.5, 24, 11.8, "222222"), _box(9.5, 23, 11.5, 10.5, 24, 11.8, "222222"),
+		_box(7.3, 21.5, 11.5, 8.7, 22.8, 14.5, "f08a34"), _box(3.2, 18, 3.2, 12.8, 20, 12.8, "d9443c"),
+		_box(3.5, 26, 3.5, 12.5, 27, 12.5, "25262c"), _box(5, 27, 5, 11, 32, 11, "25262c")]})
+	_add("festive_tree", "Festive tree", N, {"ext": Vector3i(0, 1, 0), "light": true, "boxes": [_box(6.5, 0, 6.5, 9.5, 5, 9.5, "7a5434"),
+		_box(1, 5, 1, 15, 11, 15, "3f8f4a", "leaves"), _box(3, 11, 3, 13, 18, 13, "3f8f4a", "leaves"),
+		_box(5, 18, 5, 11, 25, 11, "3f8f4a", "leaves"), _box(7, 25, 7, 9, 29, 9, "ffd84a", "plain", true),
+		_box(2.5, 7, 15, 4.5, 9, 15.6, "ee4a62", "plain", true), _box(11, 8, 15, 13, 10, 15.6, "4ac8ff", "plain", true),
+		_box(6, 13, 13, 8, 15, 13.6, "ffd84a", "plain", true), _box(9, 20, 11, 11, 22, 11.6, "ee4a62", "plain", true),
+		_box(15, 7, 5, 15.6, 9, 7, "ffd84a", "plain", true), _box(0.4, 8, 9, 1, 10, 11, "ee4a62", "plain", true)]})
+	_add("parasol", "Parasol", N, {"ext": Vector3i(0, 1, 0), "boxes": [_box(5, 0, 5, 11, 1, 11, "c9ced4"),
+		_box(7.3, 1, 7.3, 8.7, 27, 8.7, "c9ced4"), _box(-2, 25, -2, 18, 27, 18, "ee5a4a"), _box(1, 27, 1, 15, 29, 15, "f7f4ee"),
+		_box(5, 29, 5, 11, 31, 11, "ee5a4a")], "solid": [_box(6, 0, 6, 10, 27, 10)]})
+	_add("lounger", "Sun lounger", N, {"use": "sit", "boxes": [_box(2, 4, 1, 14, 6, 16, "f7f4ee"), _box(2, 6, 1, 14, 13, 3.5, "4ac8ff"),
+		_box(2.5, 6, 5, 13.5, 6.8, 15, "4ac8ff"), _box(2, 0, 2, 4, 4, 4, "b98552"), _box(12, 0, 2, 14, 4, 4, "b98552"),
+		_box(2, 0, 13, 4, 4, 15, "b98552"), _box(12, 0, 13, 14, 4, 15, "b98552")], "solid": [_box(2, 0, 1, 14, 6, 16)]})
+	_add("barbecue", "Barbecue", N, {"boxes": [_box(2, 8, 3, 14, 13, 13, "2e3037"), _box(3, 13, 4, 13, 13.6, 12, "8a929b"),
+		_box(4, 13.6, 5, 7, 15, 11, "a0522d"), _box(9, 13.6, 5, 12, 15, 11, "a0522d"), _box(3, 0, 4, 4.5, 8, 5.5, "5a5d66"),
+		_box(11.5, 0, 4, 13, 8, 5.5, "5a5d66"), _box(3, 0, 10.5, 4.5, 8, 12, "5a5d66"), _box(11.5, 0, 10.5, 13, 8, 12, "5a5d66")]})
+	_add("birdhouse", "Bird house", N, {"boxes": [_box(7, 0, 7, 9, 9, 9, "7a5434"), _box(4, 9, 4, 12, 16, 12, "f4d9a0", "planks"),
+		_box(6.5, 11, 12, 9.5, 14, 12.3, "3a2a1c"), _box(3, 16, 3, 13, 18, 13, "d0564a", "roof"), _box(5, 18, 3, 11, 20, 13, "d0564a", "roof")]})
+	_add("tent", "Tent", N, {"solid": false, "boxes": [_box(0, 0, 0, 2, 5, 16, "4fae54"), _box(14, 0, 0, 16, 5, 16, "4fae54"),
+		_box(2, 4, 0, 4, 9, 16, "4fae54"), _box(12, 4, 0, 14, 9, 16, "4fae54"), _box(4, 8, 0, 6, 12, 16, "4fae54"),
+		_box(10, 8, 0, 12, 12, 16, "4fae54"), _box(6, 11, 0, 10, 14, 16, "3f8e44"), _box(2, 0, 0, 14, 4, 1, "3f8e44"),
+		_box(4, 4, 0, 12, 8, 1, "3f8e44"), _box(2, 0, 1, 14, 0.6, 15, "e2574c")]})
+	_add("fountain", "Fountain", N, {"use": "music", "boxes": [_box(0, 0, 0, 16, 5, 3, "ffffff", "marble"),
+		_box(0, 0, 13, 16, 5, 16, "ffffff", "marble"), _box(0, 0, 3, 3, 5, 13, "ffffff", "marble"), _box(13, 0, 3, 16, 5, 13, "ffffff", "marble"),
+		_box(3, 0, 3, 13, 3, 13, "3f9fe0"), _box(6.5, 3, 6.5, 9.5, 11, 9.5, "ffffff", "marble"), _box(4, 11, 4, 12, 12.5, 12, "ffffff", "marble"),
+		_box(7, 12.5, 7, 9, 16, 9, "8fd4f5"), _box(4, 5, 7.5, 5, 11, 8.5, "8fd4f5"), _box(11, 5, 7.5, 12, 11, 8.5, "8fd4f5")]})
 
 	# food, just for fun: tap it to eat it
 	var plate := _box(2, 0, 2, 14, 1, 14, "f4f4f4")

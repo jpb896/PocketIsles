@@ -30,6 +30,20 @@ func run() -> void:
 		if BlockDB.item_by_key.has(key) and w.can_place(c, BlockDB.id_of(key), 0):
 			w.place(c, BlockDB.id_of(key), 0, null); placed += 1
 	check("every new block can be placed", placed == shown.size(), [placed, shown.size()])
+	var extra := ["glass_red", "glass_orange", "glass_yellow", "glass_green", "glass_purple", "glass_black", "gold", "copper",
+		"diamond", "emerald", "ruby", "amethyst", "mossy_cobble", "sandstone", "sandstone_slab", "sandstone_stairs",
+		"teddy", "globe", "washer", "aquarium", "snowman", "festive_tree", "parasol", "lounger", "barbecue", "birdhouse",
+		"tent", "fountain"]
+	var put := 0
+	for n in extra.size():
+		var c := b + Vector3i(-9 + (n % 10) * 2, 0, 20 + (n / 10) * 3)
+		for dz in range(-1, 2): w.write(World.at(c.x, c.y - 1, c.z + dz), BlockDB.id_of("grass"))
+		for y in 3: w.write(World.at(c.x, c.y + y, c.z), 0)
+		if BlockDB.item_by_key.has(extra[n]) and w.can_place(c, BlockDB.id_of(extra[n]), 0):
+			w.place(c, BlockDB.id_of(extra[n]), 0, null); put += 1
+	check("every extra block can be placed", put == extra.size(), [put, extra.size()])
+	p.pos = Vector3(b) + Vector3(0.5, 4, 30.5); p.set_flying(true); p.yaw = 0; p.pitch = -0.45
+	await settle(); await frames(5); await shot("72_extra_blocks")
 	p.pos = Vector3(b) + Vector3(0.5, 3, 0.5); p.set_flying(true); p.yaw = 0; p.pitch = -0.45
 	await settle(); await frames(5); await shot("70_new_blocks")
 	p.set_flying(false)

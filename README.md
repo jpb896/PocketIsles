@@ -73,7 +73,8 @@ Use a bed to sleep: from sunset or night you wake in the morning, and a daytime 
 
 More bricks, planks, obsidian, dark marble and black roofing, each with slabs and stairs (the **Shapes**
 tab, with pillars and windows), dark glass, two doors, a metal fence, a fireplace, piano and shelf, farm
-equipment, and **Food**: place it, then tap it to eat.
+equipment, and **Food**: place it, then tap it to eat. Also coloured glass, gold, copper and gem blocks,
+sandstone, mossy cobblestone, and more decorations for indoors and out.
 
 ## Open the project in Godot
 
