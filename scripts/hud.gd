@@ -38,6 +38,7 @@ var _note := ""
 var _note_left := 0.0
 var _tinted := false
 var _captured := false
+var _asleep := false
 
 
 func _ready() -> void:
@@ -152,7 +153,7 @@ func _layout() -> void:
 # --- input -------------------------------------------------------------------
 
 func _input(e: InputEvent) -> void:
-	if not active:
+	if not active or game.is_sleeping():
 		return
 	if e is InputEventScreenTouch:
 		if e.pressed and not touch:
@@ -355,6 +356,20 @@ func _desktop(e: InputEvent) -> void:
 func _process(dt: float) -> void:
 	if not active:
 		return
+	if game.is_sleeping():
+		_asleep = true
+		_fingers.clear()
+		_hold.clear()
+		_stick_knob = Vector2.ZERO
+		game.player.jump_held = false
+		game.player.down_held = false
+		game.update_preview(held(), false)
+		game.show_digging(null, 0.0)
+		queue_redraw()
+		return
+	if _asleep:
+		_asleep = false
+		queue_redraw()
 	var move := _stick_knob / STICK
 	move = Vector2.ZERO if move.length() < 0.12 else move
 	var jump := false
@@ -435,6 +450,12 @@ func _dig(dt: float) -> void:
 
 func _draw() -> void:
 	if not active:
+		return
+	if game.is_sleeping():
+		var fade := game.sleep_fade()
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.02, 0.03, 0.08, fade))
+		var f := get_theme_default_font()
+		draw_string(f, size * 0.5 - Vector2(40, 0), "Zzz...", HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(1, 1, 1, fade))
 		return
 	if game.is_underwater():
 		draw_rect(Rect2(Vector2.ZERO, size), Color(0.05, 0.32, 0.62, 0.22))

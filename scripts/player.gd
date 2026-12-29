@@ -24,6 +24,7 @@ var flying := false
 var third_person := false
 var on_floor := false
 var seated := false
+var lying: Variant = null ## where the head is while sleeping
 var auto_jump := true
 var shake := 0.0
 # written by the HUD every frame
@@ -58,6 +59,13 @@ func set_flying(on: bool) -> void:
 	fly_changed.emit()
 
 
+## Only the camera moves, so the player gets up where they were standing.
+func lie(head: Vector3) -> void:
+	lying = head
+	move = Vector2.ZERO
+	vel = Vector3.ZERO
+
+
 func sit(at: Vector3, facing: float) -> void:
 	pos = at
 	vel = Vector3.ZERO
@@ -87,6 +95,10 @@ func _free(p: Vector3) -> bool:
 
 func _process(dt: float) -> void:
 	dt = minf(dt, 0.05)
+	if lying != null:
+		camera.basis = Basis.from_euler(Vector3(1.15, yaw, 0))
+		camera.position = lying
+		return
 	if seated:
 		if move.length() > 0.3 or jump_held:
 			seated = false
@@ -218,7 +230,7 @@ func _update_camera(dt: float) -> void:
 
 ## What the Mobs system needs to draw the player's own body.
 func avatar_state(dt: float) -> Dictionary:
-	if not third_person:
+	if not third_person or lying != null:
 		return {}
 	var flat := Vector2(vel.x, vel.z).length()
 	_phase = fmod(_phase + dt * minf(flat, 8.0) * 2.2, TAU)

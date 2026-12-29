@@ -34,6 +34,8 @@ var _ghost_mat: ShaderMaterial
 var _line_mat: StandardMaterial3D
 var _ghost_item := -1
 var _underwater := false
+const SLEEP := 3.0
+var sleep_time := -1.0
 var _crack: MeshInstance3D
 var _crack_meshes: Array[ArrayMesh] = []
 var _view := 96.0
@@ -125,6 +127,39 @@ func set_view_distance(d: float) -> void:
 	_apply_atmosphere()
 
 
+## Lie down, fade out, wake up in the morning (or at night, after a daytime nap).
+func sleep(bed: Vector3i) -> void:
+	if sleep_time >= 0.0:
+		return
+	sleep_time = 0.0
+	player.lie(Vector3(bed) + Vector3(0.5, 0.85, 0.5))
+
+
+func is_sleeping() -> bool:
+	return sleep_time >= 0.0
+
+
+## How dark the screen is while sleeping, 0 to 1.
+func sleep_fade() -> float:
+	if sleep_time < 0.0:
+		return 0.0
+	return clampf((SLEEP * 0.5 - absf(sleep_time - SLEEP * 0.5) - 0.3) / 0.8, 0.0, 1.0)
+
+
+func _run_sleep(dt: float) -> void:
+	if sleep_time < 0.0:
+		return
+	var before := sleep_time
+	sleep_time += dt
+	if before < SLEEP * 0.5 and sleep_time >= SLEEP * 0.5:
+		set_time(0 if time_index > 0 else 2)
+		message.emit("Good morning!" if time_index == 0 else "Good evening!")
+		changed = true
+	if sleep_time >= SLEEP:
+		sleep_time = -1.0
+		player.lying = null
+
+
 func set_time(i: int) -> void:
 	time_index = i
 	_apply_atmosphere()
@@ -167,6 +202,7 @@ func _process(dt: float) -> void:
 	_sky.position = player.camera.position
 	_clouds.rotation.y += dt * 0.004
 	_run_fuses(dt)
+	_run_sleep(dt)
 	var under := not world.classic and world.underwater(player.camera.position)
 	if under != _underwater:
 		_underwater = under
@@ -351,9 +387,7 @@ func use(ray: Array) -> bool:
 			player.sit(Vector3(c.x + 0.5, c.y + b[4], c.z + 0.5), world.rot_at(c) * PI * 0.5 + PI)
 			return true
 		"sleep":
-			set_time(0 if time_index > 0 else 2)
-			message.emit("Good morning!" if time_index == 0 else "Night has fallen")
-			changed = true
+			sleep(world.owner_of(c))
 			return true
 		"music":
 			sfx.tune()
@@ -661,6 +695,11 @@ func update_preview(item: Dictionary, show: bool) -> void:
 	_outline.transform = Transform3D(Basis.from_scale(box.size), Vector3(spot) + box.position)
 	_line_mat.albedo_color = Color.WHITE if ok else Color("ff4038")
 	_ghost_mat.set_shader_parameter("ghost", Color(1, 1, 1, 0.55) if ok else Color(1, 0.35, 0.3, 0.45))
+
+
+## Swaps the textures the placement preview uses; the world materials are shared.
+func set_textures(tiles: Texture2DArray) -> void:
+	_ghost_mat.set_shader_parameter("tiles", tiles)
 
 
 func _build_sky() -> void:

@@ -14,7 +14,7 @@ const VIEW := [64, 96, 128, 176]
 const RES := [50, 60, 70, 85, 100]
 const MINED := "Mined"
 
-var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true, "full": false}
+var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true, "full": false, "detail": false}
 var category: String = BlockDB.CATEGORIES[0]
 var hud: Hud
 var removing := false ## Mined tab: tapping an item throws it away
@@ -459,9 +459,15 @@ func show_settings(back: Callable) -> void:
 	_choice(v, "Auto-jump", "auto_jump", [true, false])
 	_choice(v, "Sound", "sound", [true, false])
 	_choice(v, "Show frame rate", "stats", [true, false])
+	_choice(v, "Detailed textures", "detail", [false, true])
 	if hud.pc:
 		_choice(v, "Full screen (F11)", "full", [false, true])
 	_button(v, "Done", func() -> void: _after_settings.call())
+	# enough rows now that they need to sit closer to fit the screen
+	v.add_theme_constant_override("separation", 6)
+	for b: Button in v.find_children("*", "Button", true, false):
+		for state: Array in [["normal", "39435c"], ["hover", "454f6b"], ["pressed", "2c3447"]]:
+			b.add_theme_stylebox_override(state[0], box(Color(state[1] if b.text != "Done" else "2f6fd6"), 14, 8))
 
 
 func _choice(parent: Node, title: String, key: String, values: Array, format := "") -> void:

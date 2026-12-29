@@ -156,6 +156,12 @@ func _apply_settings() -> void:
 	_scale = s.res / 100.0
 	get_viewport().scaling_3d_scale = _scale
 	sfx.enabled = s.sound
+	var tiles := TileFactory.build(s.detail)
+	for mat in _mats:
+		mat.set_shader_parameter("tiles", tiles)
+	_mats[1].set_shader_parameter("fancy", s.detail)
+	if game:
+		game.set_textures(tiles)
 	hud.sensitivity = s.sens
 	stats.visible = s.stats and game != null
 	if game:

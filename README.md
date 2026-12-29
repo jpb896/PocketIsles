@@ -64,6 +64,11 @@ Export presets for Windows, Linux and macOS (all x86_64; macOS also arm64) are i
 signed by a paid developer account, so Windows and macOS warn the first time. On a Mac,
 `tools/make_dmg.sh PocketIsles-macOS.zip` turns the zipped app into a .dmg.
 
+## Sleep and Detailed textures
+
+Use a bed to sleep: from sunset or night you wake in the morning, and a daytime nap wakes you at night.
+**Settings** has **Detailed textures** (off by default): 32x32 block textures and glinting water.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.
