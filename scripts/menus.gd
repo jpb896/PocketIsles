@@ -246,6 +246,105 @@ func show_connecting() -> void:
 	_button(v, "Cancel", func() -> void: stop_joining.emit(), Color("44506b"))
 
 
+## Kept to the top of the screen, clear of an on-screen keyboard.
+func _top_panel(width: float) -> VBoxContainer:
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(PRESET_TOP_WIDE)
+	center.offset_top = 12
+	_screen.add_child(center)
+	var p := PanelContainer.new()
+	p.custom_minimum_size.x = width
+	p.add_theme_stylebox_override("panel", box(Color(0.1, 0.13, 0.21, 0.97), 18, 14))
+	center.add_child(p)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	p.add_child(v)
+	return v
+
+
+func show_chat() -> void:
+	_open(Color(0, 0, 0, 0.2))
+	page = "chat"
+	var v := _top_panel(900)
+	var history := VBoxContainer.new()
+	history.name = "History"
+	history.add_theme_constant_override("separation", 0)
+	v.add_child(history)
+	list_chat()
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	var line := LineEdit.new()
+	line.name = "Say"
+	line.placeholder_text = "Say something"
+	line.max_length = 80
+	line.custom_minimum_size.y = 54
+	line.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(line)
+	var send := func() -> void:
+		hud.game.say(line.text)
+		resume.emit()
+	line.text_submitted.connect(func(_t: String) -> void: send.call())
+	_button(row, "Send", send, Color("2f9e5b"))
+	_button(row, "Close", func() -> void: resume.emit(), Color("5a3a48"))
+	line.grab_focus.call_deferred()
+
+
+func list_chat() -> void:
+	var history: VBoxContainer = _screen.find_child("History", true, false)
+	for c in history.get_children():
+		c.queue_free()
+	for l: Array in net.log.slice(-6):
+		_label(history, "%s: %s" % [l[0], l[1]], 20, Color("dbe5f7")).clip_text = true
+
+
+func show_emotes() -> void:
+	_open(Color(0, 0, 0, 0.15))
+	page = "emotes"
+	var v := _top_panel(760)
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	for i in Game.EMOTES.size():
+		_button(row, Game.EMOTES[i], func() -> void:
+			resume.emit()
+			hud.game.play_emote(i + 1)).size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(row, "Close", func() -> void: resume.emit(), Color("5a3a48"))
+
+
+## Four lines, saved as they are typed so nothing is lost however it closes.
+func show_sign(cell: Vector3i) -> void:
+	_open(Color(0, 0, 0, 0.2))
+	page = "sign"
+	var v := _top_panel(520)
+	var top := HBoxContainer.new()
+	v.add_child(top)
+	_label(top, "Write on the sign").size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(top, "Done", func() -> void: resume.emit(), Color("2f9e5b")).custom_minimum_size = Vector2(120, 46)
+	var old := hud.game.sign_text(cell).split("\n")
+	var edits: Array[LineEdit] = []
+	var write := func(_t: String) -> void:
+		hud.game.set_sign(cell, "\n".join(edits.map(func(e: LineEdit) -> String: return e.text)))
+	for i in 4:
+		var e := LineEdit.new()
+		e.name = "Line%d" % i
+		e.text = old[i] if i < old.size() else ""
+		e.max_length = 15
+		e.alignment = HORIZONTAL_ALIGNMENT_CENTER
+		e.custom_minimum_size.y = 46
+		e.placeholder_text = "Line %d" % (i + 1)
+		e.add_theme_stylebox_override("normal", box(Color("2a3550"), 10, 8))
+		e.add_theme_stylebox_override("focus", box(Color("3a4a70"), 10, 8))
+		e.text_changed.connect(write)
+		v.add_child(e)
+		edits.append(e)
+	for i in 4:
+		edits[i].text_submitted.connect(func(_t: String) -> void:
+			if i < 3:
+				edits[i + 1].grab_focus()
+			else:
+				resume.emit())
+	edits[0].grab_focus.call_deferred()
+
+
 ## The title screen while this device is still running a server.
 func _show_server_running() -> void:
 	_open(Color("3f8fe0"))
@@ -277,6 +376,8 @@ func show_lan(world_name: String) -> void:
 		_label(v, "Up to %d players on the same Wi-Fi." % Net.MAX_PLAYERS, 22, Color("b8c6e0"))
 	_world_choice(v, "Keep running when I leave", "stay", [false, true])
 	_label(v, "On: Save and leave takes you out, and the others play on.", 20, Color("b8c6e0"))
+	_world_choice(v, "Chat", "chat", [true, false])
+	_world_choice(v, "Emotes", "emotes", [true, false])
 	_button(v, "Turn server off" if on else "Turn server on", func() -> void: server_switched.emit(not on),
 		Color("c0433c" if on else "2f9e5b"))
 	_button(v, "Back", show_pause.bind(world_name), Color("44506b"))
@@ -493,6 +594,7 @@ func show_world_settings(world_name: String) -> void:
 	if hud.game.guest:
 		_button(v, "Back", show_pause.bind(world_name))
 		return
+	_world_choice(v, "Emotes when playing alone", "emotes_solo", [false, true])
 	var quirks := HBoxContainer.new()
 	v.add_child(quirks)
 	_label(quirks, "Classic quirks").size_flags_horizontal = SIZE_EXPAND_FILL
@@ -554,7 +656,7 @@ func _show_help(world_name: String) -> void:
 			"The eye button is Explore: walk around your builds without changing them.",
 			"The big buttons build and clear at the crosshair. Hold them to keep going.",
 			"Tap doors, lamps, beds, seats, speakers and animals to use them.",
-			"Tap TNT to light it. Undo puts everything back.",
+			"Tap TNT to light it. Undo puts everything back. Tap a sign to write on it.",
 			"The orange button opens the bag. What you pick goes in the lit slot.",
 			"Hold a hotbar slot to empty it, or use Empty slot and Empty all in the bag.",
 			"Blocks you clear by hand are mined: see the Mined tab in the bag.",

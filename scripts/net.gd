@@ -10,7 +10,7 @@ extends Node
 const PORT := 24577
 const BEACON_PORT := 24578
 const MAX_PLAYERS := 4
-const PROTOCOL := 1 ## raise this when the messages below change
+const PROTOCOL := 2 ## raise this when the messages below change
 const MAGIC := "POCKETISLES"
 const RATE := 1.0 / 15.0
 const ROOM_TIMEOUT := 4.0
@@ -19,6 +19,7 @@ enum Mode {OFF, BROWSING, HOST, JOINING, CLIENT}
 
 signal rooms_changed
 signal players_changed
+signal chatted
 signal welcomed(data: Dictionary)
 signal failed(reason: String)
 signal ended(reason: String)
@@ -29,6 +30,7 @@ var rooms := {} ## address -> {name, players, seen}
 var my_name := "Player"
 var peers := {} ## host only: peer id -> {name, pos, yaw, phase, swing}
 var names: Array = [] ## everyone in the game, for the menus
+var log: Array = [] ## recent chat, as [name, text, when]
 
 var _beacon: PacketPeerUDP
 var _wait := 0.0
@@ -113,6 +115,7 @@ func stop() -> void:
 	mode = Mode.OFF
 	peers.clear()
 	names.clear()
+	log.clear()
 	_backlog.clear()
 
 
@@ -230,7 +233,7 @@ func _process(dt: float) -> void:
 	_send = RATE
 	if mode == Mode.CLIENT:
 		var s := game.body()
-		_c_state.rpc_id(1, s.pos, s.yaw, s.phase, s.swing)
+		_c_state.rpc_id(1, s.pos, s.yaw, s.phase, s.swing, s.emote, s.etime)
 		return
 	_flush_blocks()
 	if peers.is_empty():
@@ -238,10 +241,10 @@ func _process(dt: float) -> void:
 	var players := []
 	if not game.away:
 		var me := game.body()
-		players.append([1, my_name, me.pos, me.yaw, me.phase, me.swing])
+		players.append([1, my_name, me.pos, me.yaw, me.phase, me.swing, me.emote, me.etime])
 	for id: int in peers:
 		var p: Dictionary = peers[id]
-		players.append([id, p.name, p.pos, p.yaw, p.phase, p.swing])
+		players.append([id, p.name, p.pos, p.yaw, p.phase, p.swing, p.emote if game.meta.emotes else 0, p.etime])
 	var shown := []
 	for p: Array in players:
 		if p[0] != 1:
@@ -249,7 +252,8 @@ func _process(dt: float) -> void:
 	game.others_from(shown)
 	var mobs := game.mobs.net_state()
 	for id: int in peers:
-		_s_state.rpc_id(id, game.time_index, bool(game.meta.explore), bool(game.meta.quirks), players, mobs)
+		_s_state.rpc_id(id, game.time_index, bool(game.meta.explore), bool(game.meta.quirks),
+			bool(game.meta.chat), bool(game.meta.emotes), players, mobs)
 
 
 # --- host to guests ----------------------------------------------------------
@@ -303,13 +307,13 @@ func _peer_left(id: int) -> void:
 func _welcome(id: int, who: String) -> void:
 	_flush_blocks() # everyone else first; the newcomer gets the whole world
 	var w := game.world
-	var data := {"palette": BlockDB.keys, "cells": w.edits.keys(), "values": w.edits.values()}
+	var data := {"palette": BlockDB.keys, "cells": w.edits.keys(), "values": w.edits.values(), "signs": w.sign_data()}
 	var raw := var_to_bytes(data)
 	var info := {"name": game.meta.name, "type": game.meta.type, "seed": game.meta.seed,
-		"quirks": game.meta.quirks, "explore": game.meta.explore, "time": game.time_index,
+		"quirks": game.meta.quirks, "explore": game.meta.explore, "chat": game.meta.chat, "emotes": game.meta.emotes, "time": game.time_index,
 		"player": {"x": game.player.pos.x, "y": game.player.pos.y, "z": game.player.pos.z, "yaw": game.player.yaw}}
 	_s_welcome.rpc_id(id, info, raw.compress(FileAccess.COMPRESSION_DEFLATE), raw.size())
-	peers[id] = {"name": who, "pos": game.player.pos, "yaw": 0.0, "phase": 0.0, "swing": 0.0}
+	peers[id] = {"name": who, "pos": game.player.pos, "yaw": 0.0, "phase": 0.0, "swing": 0.0, "emote": 0, "etime": 0.0}
 	game.message.emit("%s joined" % who)
 	_update_names()
 
@@ -350,10 +354,10 @@ func _s_blocks(cells: PackedInt32Array, values: PackedInt32Array) -> void:
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _s_state(time: int, explore: bool, quirks: bool, players: Array, mobs: PackedFloat32Array) -> void:
+func _s_state(time: int, explore: bool, quirks: bool, chat: bool, emotes: bool, players: Array, mobs: PackedFloat32Array) -> void:
 	if mode != Mode.CLIENT or game == null or game.net == null:
 		return
-	game.follow(time, explore, quirks)
+	game.follow(time, explore, quirks, chat, emotes)
 	var me := multiplayer.get_unique_id()
 	game.others_from(players.filter(func(p: Array) -> bool: return p[0] != me))
 	game.mobs.apply_net(mobs)
@@ -363,6 +367,28 @@ func _s_state(time: int, explore: bool, quirks: bool, players: Array, mobs: Pack
 func _s_event(kind: String, args: Array) -> void:
 	if game and game.net:
 		game.net_event(kind, args)
+
+
+# --- chat --------------------------------------------------------------------
+
+## Host: put a line in everyone's chat.
+func post(who: String, text: String) -> void:
+	text = text.strip_escapes().strip_edges().left(80)
+	if mode == Mode.HOST and text != "":
+		_add_line(who, text)
+		tell_all(&"_s_chat", [who, text])
+
+
+func _add_line(who: String, text: String) -> void:
+	log.append([who, text, Time.get_ticks_msec()])
+	if log.size() > 30:
+		log.pop_front()
+	chatted.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _s_chat(who: String, text: String) -> void:
+	_add_line(who, text)
 
 
 # --- guests to host ----------------------------------------------------------
@@ -388,10 +414,11 @@ func _c_hello(protocol: int, catalogue: int, who: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _c_state(pos: Vector3, yaw: float, phase: float, swing: float) -> void:
+func _c_state(pos: Vector3, yaw: float, phase: float, swing: float, emote: int, etime: float) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	if mode == Mode.HOST and peers.has(id) and pos.is_finite():
-		peers[id].merge({"pos": pos, "yaw": yaw, "phase": phase, "swing": swing}, true)
+		peers[id].merge({"pos": pos, "yaw": yaw, "phase": phase, "swing": swing,
+			"emote": clampi(emote, 0, Game.EMOTES.size()), "etime": etime}, true)
 
 
 @rpc("any_peer", "call_remote", "reliable")

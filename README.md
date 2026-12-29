@@ -88,6 +88,14 @@ The world is saved only on the host's device. Guests can build, break, use thing
 
 The Android build asks for network permissions for this. No socket is opened until you turn a server on or open **Join a game**. On Windows, allow the game through the firewall on private networks if asked.
 
+## Signs, chat and emotes (0.6, in development)
+
+- **Signs** are in the Furniture tab. Place one on the ground or on the side of a block, then type up to four lines of 15 characters. Tap a sign to change it. In Explore it can only be read. Only the nearest 24 signs show their text, to keep the frame rate up.
+- **Chat** (LAN only): the speech bubble, or Enter.
+- **Emotes** (wave, cheer, dance, bow): the face button, or B. Moving ends one.
+
+The host can turn chat and emotes off under **Play together**. Emotes in solo worlds are off unless switched on in World settings.
+
 ## Open the project in Godot
 
 1. Download Godot 4.8 (the standard version, not .NET) from https://godotengine.org/download.

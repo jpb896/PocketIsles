@@ -17,6 +17,8 @@ const MOUSE := 100 ## pretend finger number for a desktop mouse
 signal open_bag
 signal open_menu
 signal toggle_fullscreen
+signal open_chat
+signal open_emotes
 
 var game: Game
 var hotbar: Array = []
@@ -39,6 +41,7 @@ var _note_left := 0.0
 var _tinted := false
 var _captured := false
 var _asleep := false
+var _chat_shown := 0
 
 
 func _ready() -> void:
@@ -141,6 +144,8 @@ func _layout() -> void:
 		"camera": [Vector2(w - 66, 60), 34.0],
 		"time": [Vector2(w - 148, 60), 34.0],
 		"explore": [Vector2(w - 230, 60), 34.0],
+		"chat": [Vector2(w - 312, 60), 34.0],
+		"emote": [Vector2(w - 394, 60), 34.0],
 		"menu": [Vector2(60, 60), 34.0]}
 	var cell := 66.0
 	var total := cell * SLOTS
@@ -180,6 +185,10 @@ func _input(e: InputEvent) -> void:
 func _shown(b: String) -> bool:
 	if not touch:
 		return false
+	if b == "chat":
+		return game.chat_allowed()
+	if b == "emote":
+		return game.emotes_allowed()
 	if b == "down":
 		return game.player.flying
 	if b in ["place", "break"]:
@@ -249,6 +258,9 @@ func _release(i: int, canceled: bool) -> void:
 
 ## A quick tap uses whatever was touched; if it can't be used, it builds there.
 func tap(p: Vector2) -> void:
+	if game.player.emote: # the camera has swung round, so the first tap only ends it
+		game.stop_emote()
+		return
 	var ray := game.screen_ray(p)
 	if game.builds_on(held(), ray) and game.place(held(), ray):
 		return
@@ -257,7 +269,17 @@ func tap(p: Vector2) -> void:
 
 
 func _button_down(b: String) -> void:
+	if b in ["place", "break"]:
+		game.stop_emote()
 	match b:
+		"chat":
+			if game.chat_allowed():
+				game.sfx.play("tap")
+				open_chat.emit()
+		"emote":
+			if game.emotes_allowed():
+				game.sfx.play("tap")
+				open_emotes.emit()
 		"place":
 			if not game.place(held(), game.center_ray()):
 				game.sfx.play("tap", 0.6)
@@ -343,6 +365,8 @@ func _desktop(e: InputEvent) -> void:
 				if not game.meta.explore:
 					open_bag.emit()
 			KEY_X: _button_down("explore")
+			KEY_ENTER: _button_down("chat")
+			KEY_B: _button_down("emote")
 			KEY_Q:
 				if not game.meta.explore:
 					empty_slot(slot)
@@ -401,10 +425,14 @@ func _process(dt: float) -> void:
 			else:
 				game.erase(game.center_ray(), held())
 	# with the Build button off, taps build under the finger, so no crosshair preview
-	game.update_preview(held(), (game.meta.buttons or not touch) and not game.meta.explore)
+	game.update_preview(held(), (game.meta.buttons or not touch) and not game.meta.explore and not game.player.emote)
 	_dig(dt)
 	if (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) != _captured:
 		_captured = not _captured
+		queue_redraw()
+	var lines := _chat_lines().size()
+	if lines != _chat_shown:
+		_chat_shown = lines
 		queue_redraw()
 	if game.is_underwater() != _tinted:
 		_tinted = game.is_underwater()
@@ -486,6 +514,13 @@ func _draw() -> void:
 		_glyph(b, p, r * 0.5)
 	if not game.meta.explore:
 		_draw_bar()
+	var chat := _chat_lines()
+	for i in chat.size():
+		var f := get_theme_default_font()
+		var line := "%s: %s" % [chat[i][0], chat[i][1]]
+		var wide := f.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		_pill(Rect2(26, 112 + i * 36, wide + 24, 32), Color(PANEL, 0.65), 12)
+		draw_string(f, Vector2(38, 135 + i * 36), line, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, INK)
 	if _note_left > 0.0:
 		var font := get_theme_default_font()
 		var w := font.get_string_size(_note, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
@@ -494,12 +529,27 @@ func _draw() -> void:
 		draw_string(font, Vector2(c.x - w * 0.5, box.position.y + 30), _note, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, INK)
 
 
+## Up to five chat messages from the last ten seconds.
+func _chat_lines() -> Array:
+	if not game.chat_allowed():
+		return []
+	var now := Time.get_ticks_msec()
+	return game.net.log.filter(func(l: Array) -> bool: return now - int(l[2]) < 10000).slice(-5)
+
+
 ## Reminders in place of the buttons when playing with keyboard and mouse.
 func _draw_keys() -> void:
 	var lines: Array[String] = []
 	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		lines.append("Click to play")
 	lines.append("Explore (X to build)" if game.meta.explore else "Esc menu   E bag   X explore")
+	if game.chat_allowed() or game.emotes_allowed():
+		var keys: Array[String] = []
+		if game.chat_allowed():
+			keys.append("Enter chat")
+		if game.emotes_allowed():
+			keys.append("B emotes")
+		lines.append("   ".join(keys))
 	var font := get_theme_default_font()
 	var y := 16.0
 	for line in lines:
@@ -571,6 +621,14 @@ func _glyph(b: String, p: Vector2, s: float) -> void:
 				eye.append(p + Vector2(cos(a) * s, sin(a) * s * 0.6))
 			draw_polyline(eye, INK, w, true)
 			draw_circle(p, s * 0.3, INK, true, -1, true)
+		"chat":
+			_pill(Rect2(p + Vector2(-s, -s * 0.75), Vector2(s * 2.0, s * 1.3)), INK, 9)
+			draw_colored_polygon([p + Vector2(-s * 0.5, s * 0.45), p + Vector2(s * 0.05, s * 0.45), p + Vector2(-s * 0.65, s)], INK)
+		"emote":
+			draw_circle(p, s * 0.9, INK, false, w, true)
+			for side in [-0.35, 0.35]:
+				draw_circle(p + Vector2(side * s, -s * 0.25), s * 0.13, INK, true, -1, true)
+			draw_arc(p + Vector2(0, s * 0.05), s * 0.45, 0.35, PI - 0.35, 12, INK, w, true)
 		"menu":
 			for y in [-0.55, 0.0, 0.55]:
 				draw_line(p + Vector2(-s * 0.75, y * s), p + Vector2(s * 0.75, y * s), INK, w, true)

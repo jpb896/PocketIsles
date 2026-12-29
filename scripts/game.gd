@@ -8,6 +8,11 @@ const FUSE := 2.2
 
 signal message(text: String)
 signal collected(key: String)
+signal edit_sign(cell: Vector3i)
+
+const EMOTES := ["Wave", "Cheer", "Dance", "Bow"]
+const SIGN_RANGE := 24.0
+const SIGN_LABELS := 24 ## each shown sign costs a draw call, so only the nearest
 
 var meta := {}
 var world := World.new()
@@ -24,6 +29,9 @@ var away := false ## hosting, but the host has stepped out
 var _others := {} ## peer id -> body shown on screen
 var _body := {}
 var _sleep_to := 0
+var _signs: Array[Label3D] = []
+var _signs_in := 0.0
+var _said := {} ## peer id -> when they last spoke
 
 var _mats: Array[ShaderMaterial] = []
 var _mob_mat: ShaderMaterial
@@ -60,7 +68,9 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 		"quirks": bool(data.get("quirks", false)),
 		"explore": bool(data.get("explore", false)), "hold": float(data.get("hold", 1.0)),
 		"cracks": bool(data.get("cracks", false)), "buttons": bool(data.get("buttons", true)),
-		"stay": bool(data.get("stay", false))}
+		"stay": bool(data.get("stay", false)),
+		"chat": bool(data.get("chat", true)), "emotes": bool(data.get("emotes", true)),
+		"emotes_solo": bool(data.get("emotes_solo", false))}
 	guest = bool(data.get("guest", false))
 	sfx = sounds
 	_mats = block_mats
@@ -217,7 +227,11 @@ func _apply_atmosphere() -> void:
 
 func _process(dt: float) -> void:
 	_body = player.body_state(dt)
-	mobs.avatar = _body if player.third_person and player.lying == null and not away else {}
+	mobs.avatar = _body if (player.third_person or player.emote) and player.lying == null and not away else {}
+	_signs_in -= dt
+	if _signs_in <= 0.0:
+		_signs_in = 0.2
+		_update_signs()
 	_move_others(dt)
 	_sky.position = player.camera.position
 	_clouds.rotation.y += dt * 0.004
@@ -263,13 +277,36 @@ func place(item: Dictionary, ray: Array) -> bool:
 		return false
 	var spot: Vector3i = hit.spot
 	var rot := rotation_for(item)
+	if item.key == "sign":
+		var side: Array = _sign_side(hit, rot)
+		item = side[0]
+		rot = side[1]
 	if guest:
 		if item.type == "block" and not (world.can_place(spot, item.id, rot) and _clear_of_player(spot, item.id, rot)):
 			return false
 		net.ask("place", [item.key, spot, rot, player.yaw])
 		sfx.play("pop" if item.type == "mob" else "place", randf_range(0.9, 1.1))
+		if item.type == "block" and world.is_sign(item.id):
+			set_sign(spot, "", false)
+			edit_sign.emit(spot)
 		return true
-	return _place_at(item, spot, rot, player.yaw, true)
+	if not _place_at(item, spot, rot, player.yaw, true):
+		return false
+	if item.type == "block" and world.is_sign(item.id):
+		edit_sign.emit(spot)
+	return true
+
+
+## The sign item and facing for this hit: hung on a wall, or standing on a post.
+func _sign_side(hit: Dictionary, rot: int) -> Array:
+	var normal: Vector3i = hit.normal
+	if normal.y == 0 and hit.spot != hit.cell:
+		return [_wall_sign(), BlockDB.SIDES.find(-normal)]
+	return [BlockDB.item_by_key["sign"], rot]
+
+
+static func _wall_sign() -> Dictionary:
+	return {"key": "wall_sign", "type": "block", "id": BlockDB.id_of("wall_sign"), "index": -2}
 
 
 ## `mine` is false when a guest is building: no undo step, sound or message here.
@@ -294,6 +331,8 @@ func _place_at(item: Dictionary, spot: Vector3i, rot: int, facing: float, mine: 
 		return false
 	var batch := []
 	world.place(spot, item.id, rot, batch)
+	if world.is_sign(item.id):
+		set_sign(spot, "") # a new sign starts blank
 	if mine:
 		_remember(batch)
 	player.unstick()
@@ -425,6 +464,10 @@ func use(ray: Array) -> bool:
 		return false
 	var c: Vector3i = hit.cell
 	var action := BlockDB.use[hit.id]
+	if action == "sign":
+		if not meta.explore: # in Explore signs are just for reading
+			edit_sign.emit(c)
+		return true
 	if action.begins_with("swap:"):
 		if guest:
 			net.ask("use", [c])
@@ -521,6 +564,8 @@ func builds_on(item: Dictionary, ray: Array) -> bool:
 	if hit.is_empty() or mobs.pick(ray[0], ray[1], minf(hit.dist, REACH)) >= 0:
 		return false
 	var key := BlockDB.item_for(hit.id)
+	if BlockDB.use[hit.id] == "sign":
+		return false
 	return BlockDB.use[hit.id] == "sit" or (key != "" and BlockDB.item_by_key[key].cat == "Furniture")
 
 
@@ -717,7 +762,20 @@ func guest_action(peer: int, action: String, args: Array) -> void:
 		if world.id_at(cell) == 0:
 			return
 	match action:
+		"say":
+			var now := Time.get_ticks_msec()
+			if meta.chat and args.size() == 1 and args[0] is String and now - int(_said.get(peer, -1000)) >= 500:
+				_said[peer] = now
+				net.post(net.peers[peer].name, args[0])
+		"sign":
+			if not meta.explore and args.size() == 2 and args[0] is Vector3i and args[1] is String \
+					and World.inside(args[0]) and world.is_sign(world.id_at(args[0])):
+				set_sign(args[0], args[1])
 		"place":
+			if args.size() == 4 and args[0] is String and args[0] == "wall_sign":
+				if not meta.explore and args[1] is Vector3i and args[2] is int:
+					_place_at(_wall_sign(), args[1], posmod(args[2], 4), 0.0, false)
+				return
 			if meta.explore or args.size() != 4 or not args[0] is String or not args[1] is Vector3i \
 					or not args[2] is int or not args[3] is float or not BlockDB.item_by_key.has(args[0]):
 				return
@@ -761,6 +819,94 @@ func guest_action(peer: int, action: String, args: Array) -> void:
 				net.tell_all(&"_s_event", [args[0], [args[1]]], peer)
 
 
+# --- signs, chat and emotes --------------------------------------------------
+
+func sign_text(c: Vector3i) -> String:
+	return world.signs.get(World.at(c.x, c.y, c.z), "")
+
+
+## Writes a sign. `share` sends it on to the other players.
+func set_sign(c: Vector3i, text: String, share := true) -> void:
+	text = World.clean_sign(text)
+	world.signs[World.at(c.x, c.y, c.z)] = text
+	_signs_in = 0.0
+	if guest:
+		if share:
+			net.ask("sign", [c, text])
+	else:
+		changed = true
+		if net and share:
+			net.tell_all(&"_s_event", ["sign", [c, text]])
+
+
+## Text is only drawn for the signs closest to the camera.
+func _update_signs() -> void:
+	var found: Array = []
+	if not away:
+		var eye := player.camera.position
+		for i: int in world.signs:
+			if world.signs[i].strip_edges() == "" or not world.is_sign(world.data[i]):
+				continue
+			var d := eye.distance_squared_to(Vector3(World.cell_of(i)) + Vector3(0.5, 0.5, 0.5))
+			if d < SIGN_RANGE * SIGN_RANGE:
+				found.append([d, i])
+		found.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+		found.resize(mini(found.size(), SIGN_LABELS))
+	while _signs.size() < found.size():
+		var label := Label3D.new()
+		label.double_sided = false
+		label.outline_size = 0
+		label.font_size = 32
+		label.line_spacing = -6.0
+		label.modulate = Color("2a1a0c")
+		add_child(label)
+		_signs.append(label)
+	for n in _signs.size():
+		var label := _signs[n]
+		label.visible = n < found.size()
+		if not label.visible:
+			continue
+		var i: int = found[n][1]
+		var c := World.cell_of(i)
+		var turn := world.rot_at(c) * PI * 0.5
+		var front := Basis(Vector3.UP, turn) * Vector3(0, 0, 1)
+		var wall := world.data[i] == BlockDB.id_of("wall_sign")
+		label.position = Vector3(c) + Vector3(0.5, 0.5 if wall else 0.75, 0.5) + front * (-0.4 if wall else 0.07)
+		label.rotation.y = turn
+		if label.text != world.signs[i]:
+			label.text = world.signs[i]
+			var wide := ThemeDB.fallback_font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_CENTER, -1, 32).x
+			label.pixel_size = minf(0.003, 0.92 / maxf(wide, 1.0))
+
+
+func chat_allowed() -> bool:
+	return net != null and bool(meta.chat)
+
+
+func emotes_allowed() -> bool:
+	return bool(meta.emotes) if net else bool(meta.emotes_solo)
+
+
+func play_emote(which: int) -> void:
+	if not emotes_allowed() or which < 1 or which > EMOTES.size() or player.seated or player.lying != null:
+		return
+	player.emote = which
+	player.emote_time = 0.0
+
+
+func stop_emote() -> void:
+	player.emote = 0
+
+
+func say(text: String) -> void:
+	if not chat_allowed():
+		return
+	if guest:
+		net.ask("say", [text])
+	else:
+		net.post(net.my_name, text)
+
+
 ## Guest: something happened on the host that isn't just a block changing.
 func net_event(kind: String, args: Array) -> void:
 	match kind:
@@ -770,6 +916,8 @@ func net_event(kind: String, args: Array) -> void:
 			_blast_effects(args[0], args[1])
 		"music", "confetti":
 			_effect(kind, args[0])
+		"sign":
+			set_sign(args[0], args[1], false)
 		"got":
 			var key: String = args[0]
 			if BlockDB.item_by_key.has(key):
@@ -785,7 +933,11 @@ func apply_blocks(cells: PackedInt32Array, values: PackedInt32Array) -> void:
 
 
 ## Guest: keep up with the host's time of day and world switches.
-func follow(time: int, explore: bool, quirks: bool) -> void:
+func follow(time: int, explore: bool, quirks: bool, chat: bool, emotes: bool) -> void:
+	meta.chat = chat
+	meta.emotes = emotes
+	if not emotes:
+		stop_emote()
 	if time != time_index:
 		set_time(posmod(time, TIMES.size()))
 	if explore != bool(meta.explore):
@@ -795,7 +947,7 @@ func follow(time: int, explore: bool, quirks: bool) -> void:
 		set_quirks(quirks)
 
 
-## Takes [id, name, pos, yaw, phase, swing] for every other player.
+## Takes [id, name, pos, yaw, phase, swing, emote, emote time] for every other player.
 func others_from(players: Array) -> void:
 	var seen := {}
 	for p: Array in players:
@@ -809,7 +961,7 @@ func others_from(players: Array) -> void:
 			tag.pixel_size = 0.005
 			add_child(tag)
 			_others[id] = {"type": "avatar", "pos": p[2], "yaw": p[3], "tag": tag}
-		_others[id].merge({"to": p[2], "turn": p[3], "phase": p[4], "swing": p[5]}, true)
+		_others[id].merge({"to": p[2], "turn": p[3], "phase": p[4], "swing": p[5], "emote": p[6], "etime": p[7]}, true)
 		_others[id].tag.text = p[1]
 	for id: int in _others.keys():
 		if not seen.has(id):
@@ -927,6 +1079,12 @@ func update_preview(item: Dictionary, show: bool) -> void:
 		_outline.transform = Transform3D(Basis.from_scale(target.size), Vector3(hit.cell) + target.position)
 		_line_mat.albedo_color = Color.WHITE
 		return
+	var spot: Vector3i = hit.spot
+	var rot := rotation_for(item) if item.type == "block" else 0
+	if item.key == "sign":
+		var side: Array = _sign_side(hit, rot)
+		item = side[0]
+		rot = side[1]
 	if _ghost_item != item.index:
 		_ghost_item = item.index
 		if item.type == "block":
@@ -936,8 +1094,6 @@ func update_preview(item: Dictionary, show: bool) -> void:
 		else:
 			_ghost.mesh = null
 		_ghost_shape = 0
-	var spot: Vector3i = hit.spot
-	var rot := rotation_for(item) if item.type == "block" else 0
 	var ok := World.inside(spot)
 	var box := AABB(Vector3.ZERO, Vector3.ONE)
 	if item.type == "block":

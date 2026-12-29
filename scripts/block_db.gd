@@ -59,6 +59,8 @@ static func setup() -> void:
 ## The bag item you get for digging up this block, or "" for none.
 static func item_for(id: int) -> String:
 	var key := keys[id].trim_suffix("_open").trim_suffix("_off")
+	if key == "wall_sign":
+		key = "sign"
 	return key if item_by_key.has(key) else ""
 
 
@@ -341,6 +343,11 @@ static func _define() -> void:
 
 	var F := "Furniture"
 	var wood := "b98552"
+	# one bag item: it becomes the wall kind when placed against the side of a block
+	_add("sign", "Sign", F, {"solid": false, "support": true, "use": "sign", "boxes": [
+		_box(7.25, 0, 7.25, 8.75, 8, 8.75, wood, "planks"), _box(0, 8, 7, 16, 16, 9, "e0b078")]})
+	_add("wall_sign", "Sign", "", {"solid": false, "use": "sign", "boxes": [
+		_box(0, 4, 0, 16, 12, 1.5, "e0b078")]})
 	_add("bed", "Bed", F, {"ext": Vector3i(0, 0, -1), "use": "sleep", "boxes": [
 		_box(1, 0, -15, 15, 5, 15, wood, "planks"), _box(1, 5, -15, 15, 8, 15, "ffffff"),
 		_box(0.5, 5.5, -6, 15.5, 9, 15.5, "4a86d8"), _box(3, 8, -14, 13, 10, -8, "fdfdfd"),

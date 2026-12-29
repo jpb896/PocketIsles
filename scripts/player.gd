@@ -27,6 +27,9 @@ var seated := false
 var lying: Variant = null ## where the head is while sleeping
 var auto_jump := true
 var shake := 0.0
+var emote := 0 ## 0 none, 1 wave, 2 cheer, 3 dance, 4 bow
+var emote_time := 0.0
+const EMOTE_LENGTH := [0.0, 2.5, 2.5, 12.0, 1.8]
 # written by the HUD every frame
 var move := Vector2.ZERO
 var jump_held := false
@@ -108,6 +111,10 @@ func _process(dt: float) -> void:
 	else:
 		_move(dt)
 	world.focus = pos
+	if emote:
+		emote_time += dt
+		if emote_time > EMOTE_LENGTH[emote] or move.length() > 0.3 or jump_held:
+			emote = 0
 	_update_camera(dt)
 
 
@@ -217,8 +224,9 @@ func _update_camera(dt: float) -> void:
 	_step_offset = lerpf(_step_offset, 0.0, minf(1.0, dt * 14.0))
 	shake = maxf(0.0, shake - dt * 1.6)
 	var eye := pos + Vector3(0, (0.95 if seated else EYE) - _step_offset, 0)
-	camera.basis = Basis.from_euler(Vector3(pitch, yaw, 0))
-	if third_person:
+	# while emoting the camera turns round to watch from the front
+	camera.basis = Basis.from_euler(Vector3(-0.15, yaw + PI, 0) if emote else Vector3(pitch, yaw, 0))
+	if third_person or emote:
 		var back := camera.basis.z
 		var from := eye + Vector3(0, 0.3, 0)
 		var hit := world.raycast(from, back, 5.0)
@@ -231,7 +239,7 @@ func _update_camera(dt: float) -> void:
 ## What the Mobs system needs to draw the player's own body.
 func avatar_state(dt: float) -> Dictionary:
 	var state := body_state(dt)
-	return state if third_person and lying == null else {}
+	return state if (third_person or emote) and lying == null else {}
 
 
 ## The player's own body, also used by other players' screens. Call once a frame.
@@ -239,4 +247,4 @@ func body_state(dt: float) -> Dictionary:
 	var flat := Vector2(vel.x, vel.z).length()
 	_phase = fmod(_phase + dt * minf(flat, 8.0) * 2.2, TAU)
 	_swing = lerpf(_swing, 0.0 if flying or seated else clampf(flat / 5.0, 0.0, 0.9), minf(1.0, dt * 10.0))
-	return {"type": "avatar", "pos": pos - Vector3(0, 0.55 if seated else 0.0, 0), "yaw": yaw + PI, "phase": _phase, "swing": _swing}
+	return {"type": "avatar", "pos": pos - Vector3(0, 0.55 if seated else 0.0, 0), "yaw": yaw + PI, "phase": _phase, "swing": _swing, "emote": emote, "etime": emote_time}

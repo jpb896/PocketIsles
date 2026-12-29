@@ -99,6 +99,15 @@ func _ready() -> void:
 		hud.set_active(false)
 		menus.show_bag())
 	hud.open_menu.connect(_pause)
+	hud.open_chat.connect(func() -> void:
+		hud.set_active(false)
+		menus.show_chat(), CONNECT_DEFERRED)
+	hud.open_emotes.connect(func() -> void:
+		hud.set_active(false)
+		menus.show_emotes(), CONNECT_DEFERRED)
+	net.chatted.connect(func() -> void:
+		if menus.page == "chat":
+			menus.list_chat())
 	_apply_settings()
 	menus.show_title()
 
@@ -114,6 +123,9 @@ func open_world(data: Dictionary) -> void:
 	add_child(game)
 	game.setup(data, _mats, _mob_mat, sfx)
 	net.attach(game)
+	game.edit_sign.connect(func(cell: Vector3i) -> void:
+		hud.set_active(false)
+		menus.show_sign(cell), CONNECT_DEFERRED)
 	game.player.set_process(false)
 	game.mobs.set_process(false)
 	_apply_settings()

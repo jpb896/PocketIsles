@@ -20,6 +20,7 @@ var lamps: Array[Dictionary] = [] ## per chunk: world index -> true
 var edits := {} ## world index -> id | rotation << 8; this is what gets saved
 var track := false ## hosting: remember which cells changed, to send to guests
 var dirty := {}
+var signs := {} ## world index -> text; kept when a sign is removed, so undo restores it
 var materials: Array[ShaderMaterial] = [] ## [solid, see-through]
 var focus := Vector3(128, 24, 128) ## chunks nearest this point are built first
 var ready_ratio := 0.0
@@ -156,11 +157,33 @@ func value_at(i: int) -> int:
 	return data[i] | (rots[chunk_of(i)].get(i, 0) << 8)
 
 
+static func clean_sign(text: String) -> String:
+	var lines := text.split("\n").slice(0, 4)
+	for i in lines.size():
+		lines[i] = lines[i].replace("\t", " ").strip_escapes().left(15)
+	return "\n".join(lines)
+
+
+func is_sign(id: int) -> bool:
+	return BlockDB.use[id] == "sign"
+
+
+## The text of every sign still standing, for saving and for guests.
+func sign_data() -> Dictionary:
+	var out := {}
+	for i: int in signs:
+		if is_sign(data[i]) and signs[i].strip_edges() != "":
+			out[str(i)] = signs[i]
+	return out
+
+
 ## Can this block go here? Checks both cells of two-cell items.
 func can_place(c: Vector3i, id: int, rot: int) -> bool:
 	if not inside(c) or c.y == 0 or not BlockDB.replaceable[id_at(c)]:
 		return false
 	if BlockDB.needs_support[id] and not _supports(id_at(c + Vector3i.DOWN)):
+		return false
+	if id == BlockDB.id_of("wall_sign") and not _supports(id_at(c + BlockDB.SIDES[rot & 3])):
 		return false
 	var e := BlockDB.ext[id]
 	if e != Vector3i.ZERO:
@@ -170,7 +193,7 @@ func can_place(c: Vector3i, id: int, rot: int) -> bool:
 
 
 func _supports(id: int) -> bool:
-	return id == BlockDB.FILLER or (not BlockDB.replaceable[id] and not BlockDB.needs_support[id])
+	return id == BlockDB.FILLER or (not is_sign(id) and not BlockDB.replaceable[id] and not BlockDB.needs_support[id])
 
 
 func place(c: Vector3i, id: int, rot: int, batch: Variant) -> void:
@@ -214,6 +237,11 @@ func _empty(c: Vector3i, was: int, batch: Variant) -> void:
 	var above := id_at(up)
 	if above > 1 and BlockDB.needs_support[above]:
 		write(at(up.x, up.y, up.z), 0, batch)
+	var wall_sign := BlockDB.id_of("wall_sign")
+	for k in 4: # signs hanging on this block come down with it
+		var n := c - BlockDB.SIDES[k]
+		if inside(n) and id_at(n) == wall_sign and rot_at(n) == k:
+			write(at(n.x, n.y, n.z), 0, batch)
 
 
 ## Swaps a door, lamp or gate between its two states without moving it.

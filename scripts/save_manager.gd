@@ -66,6 +66,7 @@ static func save_world(meta: Dictionary, world: World, now := false) -> void:
 	d["format"] = FORMAT
 	d["saved"] = int(Time.get_unix_time_from_system())
 	d["palette"] = BlockDB.keys.duplicate()
+	d["signs"] = world.sign_data()
 	# copied here on the main thread, turned into text on a worker
 	var cells := PackedInt32Array(world.edits.keys())
 	var values := PackedInt32Array(world.edits.values())
@@ -106,6 +107,11 @@ static func apply(d: Dictionary, world: World) -> void:
 		var id := remap[n & 255] if (n & 255) < remap.size() else 0
 		values.append(id | (n & ~255) if id else 0)
 	world.load_edits(PackedInt32Array(d.get("cells", [])), values)
+	var texts: Dictionary = d.get("signs", {})
+	for k: String in texts:
+		var i := k.to_int()
+		if i >= 0 and i < world.data.size():
+			world.signs[i] = World.clean_sign(str(texts[k]))
 
 
 static func load_settings() -> Dictionary:

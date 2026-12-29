@@ -101,7 +101,7 @@ func _draw(m: Dictionary, counts: Dictionary, color: Color) -> void:
 	var mm: MultiMesh = _mm[m.type]
 	mm.set_instance_transform(n, Transform3D(Basis(Vector3.UP, m.yaw), m.pos))
 	mm.set_instance_color(n, color)
-	mm.set_instance_custom_data(n, Color(m.phase, m.swing, 0, 0))
+	mm.set_instance_custom_data(n, Color(m.phase, m.swing, m.get("emote", 0), m.get("etime", 0.0)))
 
 
 func _think(m: Dictionary, dt: float) -> void:
