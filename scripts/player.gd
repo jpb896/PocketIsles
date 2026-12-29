@@ -230,8 +230,12 @@ func _update_camera(dt: float) -> void:
 
 ## What the Mobs system needs to draw the player's own body.
 func avatar_state(dt: float) -> Dictionary:
-	if not third_person or lying != null:
-		return {}
+	var state := body_state(dt)
+	return state if third_person and lying == null else {}
+
+
+## The player's own body, also used by other players' screens. Call once a frame.
+func body_state(dt: float) -> Dictionary:
 	var flat := Vector2(vel.x, vel.z).length()
 	_phase = fmod(_phase + dt * minf(flat, 8.0) * 2.2, TAU)
 	_swing = lerpf(_swing, 0.0 if flying or seated else clampf(flat / 5.0, 0.0, 0.9), minf(1.0, dt * 10.0))

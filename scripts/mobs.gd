@@ -14,6 +14,10 @@ var world: World
 var material: ShaderMaterial
 var list: Array[Dictionary] = []
 var avatar := {} ## set by the player in third-person view
+var others: Array = [] ## bodies of the other players
+var watchers: Array = [] ## where they are, so animals near them stay lively
+var puppet := false ## a guest's animals only follow the host's
+var _next_uid := 1
 
 var _mm := {}
 var _frame := 0
@@ -24,7 +28,7 @@ func setup(w: World, mat: ShaderMaterial) -> void:
 	material = mat
 	for type: String in SPEED:
 		_make(type, MAX_MOBS)
-	_make("avatar", 1)
+	_make("avatar", Net.MAX_PLAYERS)
 
 
 func _make(type: String, count: int) -> void:
@@ -47,8 +51,9 @@ func spawn(type: String, pos: Vector3, yaw := -1.0, coat := -1) -> bool:
 	if list.size() >= MAX_MOBS or not SPEED.has(type):
 		return false
 	var a := randf() * TAU if yaw < 0.0 else yaw
-	list.append({"type": type, "pos": pos, "yaw": a, "want": a, "vy": 0.0, "wait": randf() * 3.0, "walk": false,
+	list.append({"uid": _next_uid, "type": type, "pos": pos, "yaw": a, "want": a, "vy": 0.0, "wait": randf() * 3.0, "walk": false,
 		"phase": randf() * 6.0, "swing": 0.0, "coat": (randi() if coat < 0 else coat) % COATS[type].size(), "hop": 0.0})
+	_next_uid += 1
 	return true
 
 
@@ -71,13 +76,21 @@ func _process(dt: float) -> void:
 	for i in list.size():
 		var m := list[i]
 		var far: bool = m.pos.distance_squared_to(world.focus) > 2500.0
-		if not far:
+		for w: Vector3 in watchers:
+			far = far and m.pos.distance_squared_to(w) > 2500.0
+		if puppet:
+			var k := minf(1.0, dt * 14.0)
+			m.pos = m.pos.lerp(m.to, k)
+			m.yaw = lerp_angle(m.yaw, m.want, k)
+		elif not far:
 			_think(m, dt)
 		elif (i + _frame) % 6 == 0:
 			_think(m, minf(dt * 6.0, 0.1))
 		_draw(m, counts, Color(COATS[m.type][m.coat]))
 	if not avatar.is_empty():
 		_draw(avatar, counts, Color.WHITE)
+	for body: Dictionary in others:
+		_draw(body, counts, Color.WHITE)
 	for type: String in _mm:
 		_mm[type].visible_instance_count = counts.get(type, 0)
 
@@ -147,6 +160,40 @@ func _think(m: Dictionary, dt: float) -> void:
 			m.vy = 0.0
 	pos.y = maxf(pos.y, 1.0)
 	m.pos = pos
+
+
+func index_of(uid: int) -> int:
+	for i in list.size():
+		if list[i].uid == uid:
+			return i
+	return -1
+
+
+## Eight numbers per creature, sent to guests.
+func net_state() -> PackedFloat32Array:
+	var kinds := SPEED.keys()
+	var out := PackedFloat32Array()
+	for m in list:
+		out.append_array([m.uid, kinds.find(m.type), m.pos.x, m.pos.y, m.pos.z, m.yaw, m.phase + 0.0, m.swing + m.coat * 10.0])
+	return out
+
+
+func apply_net(state: PackedFloat32Array) -> void:
+	var kinds := SPEED.keys()
+	var old := {}
+	for m in list:
+		old[m.uid] = m
+	var fresh: Array[Dictionary] = []
+	for k in range(0, state.size() - 7, 8):
+		var uid := int(state[k])
+		var type: String = kinds[clampi(int(state[k + 1]), 0, kinds.size() - 1)]
+		var at := Vector3(state[k + 2], state[k + 3], state[k + 4])
+		var coat := int((state[k + 7] + 5.0) / 10.0)
+		var m: Dictionary = old.get(uid, {"uid": uid, "pos": at, "yaw": state[k + 5]})
+		m.merge({"type": type, "to": at, "want": state[k + 5], "phase": state[k + 6],
+			"swing": state[k + 7] - coat * 10.0, "coat": coat % COATS[type].size()}, true)
+		fresh.append(m)
+	list = fresh
 
 
 ## Nearest animal touched by a ray, as an index into `list`, or -1.

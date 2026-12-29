@@ -9,15 +9,21 @@ signal quit_to_title
 signal picked(key: String)
 signal setting_changed
 signal quirks_changed(on: bool)
+signal server_switched(on: bool)
+signal return_to_server
+signal join_game(address: String)
+signal stop_joining
 
 const VIEW := [64, 96, 128, 176]
 const RES := [50, 60, 70, 85, 100]
 const MINED := "Mined"
 
-var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true, "full": false, "detail": false}
+var settings := {"view": 96, "res": 70, "auto_res": true, "sens": 1.0, "sound": true, "auto_jump": true, "stats": true, "full": false, "detail": false, "name": "Player"}
 var category: String = BlockDB.CATEGORIES[0]
 var hud: Hud
 var removing := false ## Mined tab: tapping an item throws it away
+var net: Net
+var page := "" ## the screen that is up, so it can be redrawn when players change
 
 var _screen: Control
 var _after_settings := Callable()
@@ -58,6 +64,7 @@ func is_open() -> bool:
 
 
 func close() -> void:
+	page = ""
 	if _screen:
 		_screen.queue_free()
 		_screen = null
@@ -110,7 +117,13 @@ func _label(parent: Node, text: String, font_size := 24, color := Color.WHITE) -
 # --- title -------------------------------------------------------------------
 
 func show_title() -> void:
+	if net.is_host():
+		_show_server_running()
+		return
+	if net.mode != Net.Mode.OFF:
+		net.stop()
 	_open(Color("5cb0ea"))
+	page = "title"
 	var g := Gradient.new()
 	g.set_color(0, Color("3f8fe0"))
 	g.set_color(1, Color("c9ecfa"))
@@ -168,9 +181,105 @@ func show_title() -> void:
 	var bottom := HBoxContainer.new()
 	v.add_child(bottom)
 	_button(bottom, "New world", show_new_world, Color("2f9e5b")).size_flags_horizontal = SIZE_EXPAND_FILL
+	_button(bottom, "Join a game", show_join, Color("2f6fd6"))
 	_button(bottom, "Settings", func() -> void: show_settings(show_title), Color("44506b"))
 	if hud.pc:
 		_button(bottom, "Quit", func() -> void: get_tree().quit(), Color("5a3a48"))
+
+
+func _name_row(parent: Node) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	_label(row, "Your name").size_flags_horizontal = SIZE_EXPAND_FILL
+	var edit := LineEdit.new()
+	edit.name = "PlayerName"
+	edit.text = settings.name
+	edit.max_length = 16
+	edit.custom_minimum_size = Vector2(300, 54)
+	edit.select_all_on_focus = true
+	edit.text_changed.connect(func(t: String) -> void:
+		settings.name = t.strip_edges() if t.strip_edges() else "Player"
+		setting_changed.emit())
+	row.add_child(edit)
+
+
+func show_join() -> void:
+	net.browse()
+	_open(Color("3f8fe0"))
+	page = "join"
+	var v := _panel(720)
+	_label(v, "Join a game", 36)
+	_name_row(v)
+	var rooms := VBoxContainer.new()
+	rooms.name = "Rooms"
+	v.add_child(rooms)
+	list_rooms()
+	var row := HBoxContainer.new()
+	v.add_child(row)
+	var address := LineEdit.new()
+	address.name = "Address"
+	address.placeholder_text = "Or type the host's address"
+	address.custom_minimum_size.y = 60
+	address.size_flags_horizontal = SIZE_EXPAND_FILL
+	row.add_child(address)
+	_button(row, "Join", func() -> void: join_game.emit(address.text.strip_edges()), Color("2f9e5b"))
+	_button(v, "Back", show_title, Color("44506b"))
+
+
+## Only the list is redrawn, so typing isn't interrupted.
+func list_rooms() -> void:
+	var rooms: VBoxContainer = _screen.find_child("Rooms", true, false)
+	for c in rooms.get_children():
+		c.queue_free()
+	if net.rooms.is_empty():
+		_label(rooms, "Looking for games on this Wi-Fi...", 22, Color("b8c6e0"))
+	for a: String in net.rooms:
+		var r: Dictionary = net.rooms[a]
+		_button(rooms, "%s   (%d/%d)" % [r.name, r.players, Net.MAX_PLAYERS], func() -> void: join_game.emit(a), Color("2f9e5b"))
+
+
+func show_connecting() -> void:
+	_open(Color("3f8fe0"))
+	page = "connecting"
+	var v := _panel(560)
+	_label(v, "Connecting...", 32)
+	_button(v, "Cancel", func() -> void: stop_joining.emit(), Color("44506b"))
+
+
+## The title screen while this device is still running a server.
+func _show_server_running() -> void:
+	_open(Color("3f8fe0"))
+	page = "away"
+	var v := _panel(720)
+	_label(v, "Your server is still running", 36)
+	_label(v, "%s: %d playing" % [hud.game.meta.name, net.names.size() - 1], 24, Color("b8c6e0"))
+	_label(v, "Keep Pocket Isles open and on screen, or the others will freeze.", 20, Color("b8c6e0"))
+	_button(v, "Go back in", func() -> void: return_to_server.emit(), Color("2f9e5b"))
+	_button(v, "Turn server off", func() -> void: server_switched.emit(false), Color("c0433c"))
+	_button(v, "Settings", func() -> void: show_settings(show_title), Color("44506b"))
+
+
+## The host's LAN controls, from the pause menu.
+func show_lan(world_name: String) -> void:
+	_open(Color(0, 0, 0, 0.4))
+	page = "lan"
+	var meta: Dictionary = hud.game.meta
+	var v := _panel(720)
+	_label(v, "Play together", 34)
+	var on := net.is_host()
+	if on:
+		var addresses := ", ".join(Net.lan_addresses())
+		_label(v, "Server on. Others choose Join a game.", 24, Color("7ee2a0"))
+		_label(v, "Address: " + (addresses if addresses else "not found, check the Wi-Fi"), 22, Color("b8c6e0"))
+		_label(v, "Playing: " + ", ".join(net.names), 22, Color("b8c6e0")).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	else:
+		_name_row(v)
+		_label(v, "Up to %d players on the same Wi-Fi." % Net.MAX_PLAYERS, 22, Color("b8c6e0"))
+	_world_choice(v, "Keep running when I leave", "stay", [false, true])
+	_label(v, "On: Save and leave takes you out, and the others play on.", 20, Color("b8c6e0"))
+	_button(v, "Turn server off" if on else "Turn server on", func() -> void: server_switched.emit(not on),
+		Color("c0433c" if on else "2f9e5b"))
+	_button(v, "Back", show_pause.bind(world_name), Color("44506b"))
 
 
 func show_new_world() -> void:
@@ -381,6 +490,9 @@ func show_world_settings(world_name: String) -> void:
 	_world_choice(v, "Hold time to break", "hold", [0.5, 1.0, 2.0, 3.0], "%.1f s")
 	_world_choice(v, "Crack animation", "cracks", [false, true])
 	_world_choice(v, "Build and Clear buttons" if hud.touch else "Left click breaks instantly", "buttons", [true, false])
+	if hud.game.guest:
+		_button(v, "Back", show_pause.bind(world_name))
+		return
 	var quirks := HBoxContainer.new()
 	v.add_child(quirks)
 	_label(quirks, "Classic quirks").size_flags_horizontal = SIZE_EXPAND_FILL
@@ -415,13 +527,16 @@ func _world_choice(parent: Node, title: String, key: String, values: Array, form
 
 func show_pause(world_name: String) -> void:
 	_open(Color(0, 0, 0, 0.4))
+	page = "pause"
 	var v := _panel(520)
 	_label(v, world_name, 34)
 	_button(v, "Keep building", func() -> void: resume.emit(), Color("2f9e5b"))
 	_button(v, "How to play", _show_help.bind(world_name), Color("44506b"))
 	_button(v, "World settings", show_world_settings.bind(world_name), Color("44506b"))
 	_button(v, "Settings", func() -> void: show_settings(show_pause.bind(world_name)), Color("44506b"))
-	_button(v, "Save and leave", func() -> void: quit_to_title.emit())
+	if not hud.game.guest:
+		_button(v, "Play together", show_lan.bind(world_name), Color("2f6fd6"))
+	_button(v, "Leave game" if hud.game.guest else "Save and leave", func() -> void: quit_to_title.emit())
 
 
 func _show_help(world_name: String) -> void:

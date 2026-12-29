@@ -8,6 +8,8 @@ var hud: Hud
 var sfx: Sfx
 var game: Game
 var stats: Label
+var net: Net
+var _dropped := "" ## why a guest was cut off while still loading
 
 var _mats: Array[ShaderMaterial] = []
 var _mob_mat: ShaderMaterial
@@ -50,8 +52,12 @@ func _ready() -> void:
 	stats.add_theme_constant_override("outline_size", 5)
 	stats.visible = false
 	ui.add_child(stats)
+	net = Net.new()
+	net.name = "Net" # must be the same path on every device
+	add_child(net)
 	menus = Menus.new()
 	menus.hud = hud
+	menus.net = net
 	ui.add_child(menus)
 	if hud.pc: # computers can afford full resolution by default
 		menus.settings.res = 100
@@ -63,6 +69,26 @@ func _ready() -> void:
 	menus.delete_world.connect(SaveManager.delete_world)
 	menus.resume.connect(_resume)
 	menus.quit_to_title.connect(leave_world)
+	menus.server_switched.connect(_switch_server)
+	menus.return_to_server.connect(_return_to_server)
+	menus.join_game.connect(func(address: String) -> void:
+		menus.show_connecting()
+		net.join(address, menus.settings.name))
+	menus.stop_joining.connect(menus.show_title)
+	net.welcomed.connect(func(data: Dictionary) -> void:
+		data["hotbar"] = menus.settings.get("lan_bar", [])
+		open_world(data))
+	net.rooms_changed.connect(func() -> void:
+		if menus.page == "join":
+			menus.list_rooms())
+	net.players_changed.connect(func() -> void:
+		if menus.page == "away":
+			menus.show_title()
+		elif menus.page == "lan":
+			menus.show_lan(game.meta.name))
+	net.failed.connect(func(reason: String) -> void:
+		menus.show_message("Couldn't join", reason, menus.show_title))
+	net.ended.connect(_disconnected)
 	menus.setting_changed.connect(_apply_settings)
 	menus.quirks_changed.connect(func(on: bool) -> void: game.set_quirks(on))
 	menus.picked.connect(func(key: String) -> void:
@@ -87,6 +113,7 @@ func open_world(data: Dictionary) -> void:
 	game = Game.new()
 	add_child(game)
 	game.setup(data, _mats, _mob_mat, sfx)
+	net.attach(game)
 	game.player.set_process(false)
 	game.mobs.set_process(false)
 	_apply_settings()
@@ -100,22 +127,78 @@ func open_world(data: Dictionary) -> void:
 	_save_in = AUTOSAVE
 	_loading = false
 	_apply_settings()
+	if _dropped:
+		var reason := _dropped
+		_dropped = ""
+		_disconnected(reason)
 
 
 func leave_world() -> void:
+	if net.is_host() and game.meta.stay:
+		save()
+		hud.set_active(false)
+		game.set_away(true)
+		sfx.enabled = false
+		stats.visible = false
+		menus.show_title()
+		return
 	save()
-	hud.set_active(false)
-	hud.game = null
-	stats.visible = false
-	game.world.shutdown()
-	game.queue_free()
-	game = null
-	SaveManager.wait()
+	_close_world()
 	menus.show_title()
 
 
+func _close_world() -> void:
+	if game.guest:
+		menus.settings["lan_bar"] = hud.hotbar.duplicate()
+		SaveManager.save_settings(menus.settings)
+	net.stop()
+	hud.set_active(false)
+	hud.game = null
+	stats.visible = false
+	get_viewport().disable_3d = false
+	game.world.shutdown()
+	game.queue_free()
+	game = null
+	net.game = null
+	SaveManager.wait()
+	sfx.enabled = menus.settings.sound
+
+
+func _switch_server(on: bool) -> void:
+	if on:
+		net.game = game
+		if not net.host(menus.settings.name):
+			menus.show_message("Couldn't start the server", "Another copy of the game may already be running one.",
+				menus.show_lan.bind(game.meta.name))
+			return
+		menus.show_lan(game.meta.name)
+	elif game.away:
+		save()
+		_close_world()
+		menus.show_title()
+	else:
+		net.stop()
+		menus.show_lan(game.meta.name)
+
+
+func _return_to_server() -> void:
+	game.set_away(false)
+	menus.close()
+	_apply_settings()
+	hud.set_active(true)
+
+
+func _disconnected(reason: String) -> void:
+	if _loading:
+		_dropped = reason
+		return
+	if game and game.guest:
+		_close_world()
+	menus.show_message("Disconnected", reason, menus.show_title)
+
+
 func save(now := false) -> void:
-	if game and not _loading:
+	if game and not _loading and not game.guest:
 		SaveManager.save_world(game.save_data(hud.hotbar, hud.slot), game.world, now)
 		game.changed = false
 		_save_in = AUTOSAVE
@@ -142,7 +225,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	if e.keycode == KEY_F11:
 		_toggle_fullscreen()
-	elif game and not _loading and menus.is_open() and e.keycode in [KEY_ESCAPE, KEY_E]:
+	elif game and not _loading and not game.away and menus.is_open() and e.keycode in [KEY_ESCAPE, KEY_E]:
 		_resume()
 		get_viewport().set_input_as_handled()
 
@@ -155,7 +238,7 @@ func _apply_settings() -> void:
 			get_window().mode = Window.MODE_FULLSCREEN if s.full else Window.MODE_MAXIMIZED
 	_scale = s.res / 100.0
 	get_viewport().scaling_3d_scale = _scale
-	sfx.enabled = s.sound
+	sfx.enabled = s.sound and not (game and game.away)
 	var tiles := TileFactory.build(s.detail)
 	for mat in _mats:
 		mat.set_shader_parameter("tiles", tiles)
@@ -163,7 +246,7 @@ func _apply_settings() -> void:
 	if game:
 		game.set_textures(tiles)
 	hud.sensitivity = s.sens
-	stats.visible = s.stats and game != null
+	stats.visible = s.stats and game != null and not game.away
 	if game:
 		game.set_view_distance(s.view)
 		game.player.auto_jump = s.auto_jump
@@ -213,7 +296,13 @@ func _back() -> void:
 	if _loading or menus == null:
 		return
 	if game == null:
-		get_tree().quit()
+		if menus.page == "title":
+			get_tree().quit()
+		else:
+			menus.show_title()
+	elif game.away:
+		if menus.page != "away":
+			menus.show_title()
 	elif menus.is_open():
 		_resume()
 	else:

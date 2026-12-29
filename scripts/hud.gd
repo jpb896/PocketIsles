@@ -184,6 +184,8 @@ func _shown(b: String) -> bool:
 		return game.player.flying
 	if b in ["place", "break"]:
 		return game.meta.buttons and not game.meta.explore
+	if game.guest and b in ["undo", "explore"]:
+		return false
 	if b in ["rotate", "undo"]:
 		return not game.meta.explore
 	return true
@@ -274,9 +276,9 @@ func _button_down(b: String) -> void:
 		"camera":
 			game.player.third_person = not game.player.third_person
 		"time":
-			game.set_time((game.time_index + 1) % Game.TIMES.size())
-			toast(Game.TIMES[game.time_index].name)
-			game.changed = true
+			var next := (game.time_index + 1) % Game.TIMES.size()
+			game.change_time(next)
+			toast(Game.TIMES[next].name)
 		"explore":
 			if game.set_explore(not game.meta.explore):
 				_hold.clear()

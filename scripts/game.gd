@@ -18,6 +18,12 @@ var time_index := 0
 var spin := 0 ## extra quarter turns from the Rotate button
 var changed := false
 var mined := {} ## item key -> how many have been dug up in this world
+var net: Net = null ## set while playing together
+var guest := false ## this world mirrors someone else's
+var away := false ## hosting, but the host has stepped out
+var _others := {} ## peer id -> body shown on screen
+var _body := {}
+var _sleep_to := 0
 
 var _mats: Array[ShaderMaterial] = []
 var _mob_mat: ShaderMaterial
@@ -53,7 +59,9 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 	meta = {"file": data.file, "name": data.name, "type": int(data.type), "seed": int(data.seed),
 		"quirks": bool(data.get("quirks", false)),
 		"explore": bool(data.get("explore", false)), "hold": float(data.get("hold", 1.0)),
-		"cracks": bool(data.get("cracks", false)), "buttons": bool(data.get("buttons", true))}
+		"cracks": bool(data.get("cracks", false)), "buttons": bool(data.get("buttons", true)),
+		"stay": bool(data.get("stay", false))}
+	guest = bool(data.get("guest", false))
 	sfx = sounds
 	_mats = block_mats
 	_mob_mat = mob_mat
@@ -71,6 +79,7 @@ func setup(data: Dictionary, block_mats: Array[ShaderMaterial], mob_mat: ShaderM
 	player.bounced.connect(func() -> void: sfx.play("boing"))
 	add_child(mobs)
 	mobs.setup(world, _mob_mat)
+	mobs.puppet = guest
 	_build_sky()
 	_build_preview()
 	_build_cracks()
@@ -132,6 +141,7 @@ func sleep(bed: Vector3i) -> void:
 	if sleep_time >= 0.0:
 		return
 	sleep_time = 0.0
+	_sleep_to = 0 if time_index > 0 else 2 # decided now, so two sleepers agree
 	player.lie(Vector3(bed) + Vector3(0.5, 0.85, 0.5))
 
 
@@ -152,9 +162,8 @@ func _run_sleep(dt: float) -> void:
 	var before := sleep_time
 	sleep_time += dt
 	if before < SLEEP * 0.5 and sleep_time >= SLEEP * 0.5:
-		set_time(0 if time_index > 0 else 2)
-		message.emit("Good morning!" if time_index == 0 else "Good evening!")
-		changed = true
+		change_time(_sleep_to)
+		message.emit("Good morning!" if _sleep_to == 0 else "Good evening!")
 	if sleep_time >= SLEEP:
 		sleep_time = -1.0
 		player.lying = null
@@ -163,6 +172,15 @@ func _run_sleep(dt: float) -> void:
 func set_time(i: int) -> void:
 	time_index = i
 	_apply_atmosphere()
+
+
+## A player changing the time, as opposed to set_time which only draws it.
+func change_time(i: int) -> void:
+	if guest:
+		net.ask("time", [i])
+	else:
+		set_time(i)
+		changed = true
 
 
 func set_quirks(on: bool) -> void:
@@ -198,11 +216,14 @@ func _apply_atmosphere() -> void:
 
 
 func _process(dt: float) -> void:
-	mobs.avatar = player.avatar_state(dt)
+	_body = player.body_state(dt)
+	mobs.avatar = _body if player.third_person and player.lying == null and not away else {}
+	_move_others(dt)
 	_sky.position = player.camera.position
 	_clouds.rotation.y += dt * 0.004
 	_run_fuses(dt)
-	_run_sleep(dt)
+	if not away:
+		_run_sleep(dt)
 	var under := not world.classic and world.underwater(player.camera.position)
 	if under != _underwater:
 		_underwater = under
@@ -241,42 +262,67 @@ func place(item: Dictionary, ray: Array) -> bool:
 	if hit.is_empty():
 		return false
 	var spot: Vector3i = hit.spot
+	var rot := rotation_for(item)
+	if guest:
+		if item.type == "block" and not (world.can_place(spot, item.id, rot) and _clear_of_player(spot, item.id, rot)):
+			return false
+		net.ask("place", [item.key, spot, rot, player.yaw])
+		sfx.play("pop" if item.type == "mob" else "place", randf_range(0.9, 1.1))
+		return true
+	return _place_at(item, spot, rot, player.yaw, true)
+
+
+## `mine` is false when a guest is building: no undo step, sound or message here.
+func _place_at(item: Dictionary, spot: Vector3i, rot: int, facing: float, mine: bool) -> bool:
 	if item.type == "mob":
 		if not World.inside(spot):
 			return false
 		var at := Vector3(spot) + Vector3(0.5, 0.02, 0.5)
-		if not mobs.spawn(item.key.trim_prefix("mob_"), at, player.yaw):
-			message.emit("That's the limit of %d creatures in one world" % Mobs.MAX_MOBS)
+		if not mobs.spawn(item.key.trim_prefix("mob_"), at, facing):
+			if mine:
+				message.emit("That's the limit of %d creatures in one world" % Mobs.MAX_MOBS)
 			return false
-		_after_place("pop")
+		_after_place("pop", mine)
 		return true
 	if item.type == "tree":
-		return _plant(item, spot)
-	var rot := rotation_for(item)
+		return _plant(item, spot, mine)
 	if not world.can_place(spot, item.id, rot):
-		if spot.y >= World.H:
+		if spot.y >= World.H and mine:
 			message.emit("This is the height limit")
 		return false
 	if not _clear_of_player(spot, item.id, rot):
 		return false
 	var batch := []
 	world.place(spot, item.id, rot, batch)
-	_remember(batch)
+	if mine:
+		_remember(batch)
 	player.unstick()
-	_after_place("place")
+	_after_place("place", mine)
 	return true
+
+
+## Whether any player is standing in this space.
+func _occupied(lo: Vector3, hi: Vector3) -> bool:
+	if not away and player.body_overlaps(lo, hi):
+		return true
+	for o: Dictionary in _others.values():
+		var p: Vector3 = o.to
+		if p.x - Player.HALF < hi.x and p.x + Player.HALF > lo.x and p.z - Player.HALF < hi.z \
+				and p.z + Player.HALF > lo.z and p.y < hi.y and p.y + Player.HEIGHT > lo.y:
+			return true
+	return false
 
 
 func _clear_of_player(spot: Vector3i, id: int, rot: int) -> bool:
 	var b: PackedFloat32Array = BlockDB.solids[id][world.shape_for(spot, id, rot)]
 	for k in range(0, b.size(), 6):
-		if player.body_overlaps(Vector3(spot) + Vector3(b[k], b[k + 1], b[k + 2]), Vector3(spot) + Vector3(b[k + 3], b[k + 4], b[k + 5])):
+		if _occupied(Vector3(spot) + Vector3(b[k], b[k + 1], b[k + 2]), Vector3(spot) + Vector3(b[k + 3], b[k + 4], b[k + 5])):
 			return false
 	return true
 
 
-func _plant(item: Dictionary, spot: Vector3i) -> bool:
-	if not World.inside(spot) or player.body_overlaps(Vector3(spot), Vector3(spot) + Vector3(1, 6, 1)):
+func _plant(item: Dictionary, spot: Vector3i, mine: bool) -> bool:
+	if not World.inside(spot) or _occupied(Vector3(spot), Vector3(spot) + Vector3(1, 6, 1)):
 		return false
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()
@@ -287,13 +333,15 @@ func _plant(item: Dictionary, spot: Vector3i) -> bool:
 			world.write(World.at(p.x, p.y, p.z), c[1], batch)
 	if batch.is_empty():
 		return false
-	_remember(batch)
-	_after_place("place")
+	if mine:
+		_remember(batch)
+	_after_place("place", mine)
 	return true
 
 
-func _after_place(sound: String) -> void:
-	sfx.play(sound, randf_range(0.9, 1.1))
+func _after_place(sound: String, mine: bool) -> void:
+	if mine:
+		sfx.play(sound, randf_range(0.9, 1.1))
 	changed = true
 
 
@@ -305,19 +353,25 @@ func erase(ray: Array, item: Dictionary) -> bool:
 	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
 	if i >= 0:
 		burst(mobs.list[i].pos + Vector3(0, 0.5, 0), Color.WHITE, 10)
-		mobs.list.remove_at(i)
+		if guest:
+			net.ask("unmob", [mobs.list[i].uid])
+		else:
+			mobs.list.remove_at(i)
+			changed = true
 		sfx.play("pop")
-		changed = true
 		return true
 	if hit.is_empty() or hit.cell.y == 0:
 		return false
-	var batch := []
 	burst(Vector3(hit.cell) + Vector3(0.5, 0.5, 0.5), _color_of(hit.id), 8)
-	world.remove(hit.cell, batch)
-	_remember(batch)
-	_collect(BlockDB.item_for(hit.id), batch)
+	if guest:
+		net.ask("erase", [hit.cell])
+	else:
+		var batch := []
+		world.remove(hit.cell, batch)
+		_remember(batch)
+		_collect(BlockDB.item_for(hit.id), batch)
+		changed = true
 	sfx.play("break", randf_range(0.9, 1.15))
-	changed = true
 	return true
 
 
@@ -360,7 +414,11 @@ func use(ray: Array) -> bool:
 	var hit := aim(ray)
 	var i := mobs.pick(ray[0], ray[1], minf(hit.get("dist", REACH), REACH) + (5.0 if player.third_person else 0.0))
 	if i >= 0:
-		burst(mobs.pet(i), Color("ff6b8a"), 6)
+		if guest:
+			net.ask("pet", [mobs.list[i].uid])
+			burst(mobs.list[i].pos + Vector3(0, 1.1, 0), Color("ff6b8a"), 6)
+		else:
+			burst(mobs.pet(i), Color("ff6b8a"), 6)
 		sfx.play("pop", 1.3)
 		return true
 	if hit.is_empty():
@@ -368,19 +426,26 @@ func use(ray: Array) -> bool:
 	var c: Vector3i = hit.cell
 	var action := BlockDB.use[hit.id]
 	if action.begins_with("swap:"):
-		world.swap(c, BlockDB.id_of(action.trim_prefix("swap:")))
-		player.unstick()
+		if guest:
+			net.ask("use", [c])
+		else:
+			world.swap(c, BlockDB.id_of(action.trim_prefix("swap:")))
+			player.unstick()
+			changed = true
 		sfx.play("door")
-		changed = true
 		return true
 	match action:
 		"tnt":
 			if meta.explore:
 				message.emit("TNT is off in Explore")
 				return true
-			var batch := []
-			_remember(batch)
-			ignite(c, batch, FUSE)
+			if guest:
+				net.ask("use", [c])
+				sfx.play("fuse")
+			else:
+				var batch := []
+				_remember(batch)
+				ignite(c, batch, FUSE)
 			return true
 		"sit":
 			var b: PackedFloat32Array = BlockDB.solids[hit.id][world.rot_at(c)]
@@ -390,30 +455,55 @@ func use(ray: Array) -> bool:
 			sleep(world.owner_of(c))
 			return true
 		"music":
-			sfx.tune()
-			burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color("b98cff"), 8)
+			_effect("music", c)
+			_share("music", c)
 			return true
 		"eat":
 			burst(Vector3(c) + Vector3(0.5, 0.3, 0.5), _color_of(hit.id), 8)
 			sfx.play("pop", 0.8)
 			message.emit("Yum!")
-			if not meta.explore: # in Explore the food stays for next time
+			if meta.explore: # in Explore the food stays for next time
+				pass
+			elif guest:
+				net.ask("use", [c])
+			else:
 				var bite := []
 				world.remove(c, bite)
 				_remember(bite)
 				changed = true
 			return true
 		"confetti":
-			for col: String in ["ff5a5a", "ffd84a", "4dd68a", "4aa8ff", "d98cff"]:
-				burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color(col), 12)
-			sfx.play("pop")
-			sfx.tune()
+			_effect("confetti", c)
+			_share("confetti", c)
 			return true
 	return false
 
 
+## Speakers and party poppers, which everyone should see and hear.
+func _effect(kind: String, c: Vector3i) -> void:
+	if away:
+		return
+	if kind == "music":
+		burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color("b98cff"), 8)
+	else:
+		for col: String in ["ff5a5a", "ffd84a", "4dd68a", "4aa8ff", "d98cff"]:
+			burst(Vector3(c) + Vector3(0.5, 1.2, 0.5), Color(col), 12)
+		sfx.play("pop")
+	sfx.tune()
+
+
+func _share(kind: String, c: Vector3i) -> void:
+	if guest:
+		net.ask("fx", [kind, c])
+	elif net:
+		net.tell_all(&"_s_event", [kind, [c]])
+
+
 ## Explore is for trying out builds: nothing can be placed, broken or blown up.
 func set_explore(on: bool) -> bool:
+	if guest:
+		message.emit("Only the host can switch Explore")
+		return false
 	if on and not _primed.is_empty():
 		message.emit("Wait for the TNT first")
 		return false
@@ -490,6 +580,9 @@ func _remember(batch: Array) -> void:
 
 
 func undo() -> bool:
+	if guest:
+		message.emit("Only the host can undo")
+		return false
 	if meta.explore or world.busy_writing():
 		return false
 	if _undo.is_empty():
@@ -516,11 +609,19 @@ func ignite(c: Vector3i, batch: Array, fuse: float) -> void:
 	var id := world.id_at(c)
 	if BlockDB.use[id] != "tnt":
 		return
+	world.write(World.at(c.x, c.y, c.z), 0, batch)
+	_show_fuse(c, id, fuse, batch)
+	if net:
+		net.tell_all(&"_s_event", ["fuse", [c, id, fuse]])
+	changed = true
+
+
+## The flashing block that stands in for lit TNT.
+func _show_fuse(c: Vector3i, id: int, fuse: float, batch: Array) -> void:
 	if not _tnt_mesh.has(id):
 		var m := Mesher.new()
 		m.block(id, Vector3(-0.5, -0.5, -0.5))
 		_tnt_mesh[id] = Mesher.to_mesh([m.solid.arrays(), []], _mats)
-	world.write(World.at(c.x, c.y, c.z), 0, batch)
 	var node := MeshInstance3D.new()
 	node.mesh = _tnt_mesh[id]
 	node.position = Vector3(c) + Vector3(0.5, 0.5, 0.5)
@@ -528,7 +629,6 @@ func ignite(c: Vector3i, batch: Array, fuse: float) -> void:
 	_primed.append({"cell": c, "left": fuse, "power": 7 if BlockDB.keys[id] == "mega_tnt" else 4, "node": node, "batch": batch})
 	if fuse > 1.0:
 		sfx.play("fuse")
-	changed = true
 
 
 func _run_fuses(dt: float) -> void:
@@ -538,7 +638,11 @@ func _run_fuses(dt: float) -> void:
 		p.left -= dt
 		p.node.scale = Vector3.ONE * (1.02 + 0.08 * absf(sin(p.left * 9.0)))
 		# one explosion per frame, and never while the last crater is still being dug
-		if p.left <= 0.0 and not boomed and not world.busy_writing():
+		if guest: # the host does the exploding
+			if p.left <= 0.0:
+				p.node.queue_free()
+				_primed.remove_at(k)
+		elif p.left <= 0.0 and not boomed and not world.busy_writing():
 			boomed = true
 			_primed.remove_at(k)
 			p.node.queue_free()
@@ -571,19 +675,171 @@ func _explode(p: Dictionary) -> void:
 	for f: Array in found:
 		cells.append(f[1])
 	world.queue_removal(cells, p.batch)
+	mobs.blast(Vector3(c) + Vector3(0.5, 0.5, 0.5), r)
+	_blast_effects(c, r)
+	if net:
+		net.tell_all(&"_s_event", ["boom", [c, r]])
+
+
+## Sparks, noise, and being thrown about.
+func _blast_effects(c: Vector3i, r: int) -> void:
+	if away:
+		return
 	var at := Vector3(c) + Vector3(0.5, 0.5, 0.5)
 	burst(at, Color("ffb347"), 24, r * 2.2)
 	burst(at, Color("6b6b70"), 24, r * 1.6)
 	sfx.play("boom", 0.75 if r > 5 else 1.0)
-	mobs.blast(at, r)
-	var away := player.pos + Vector3(0, 1, 0) - at
-	if away.length() < r * 2.0:
+	var away_from := player.pos + Vector3(0, 1, 0) - at
+	if away_from.length() < r * 2.0:
 		player.shake = 1.0
 		if not player.flying:
 			player.seated = false
-			player.vel += away.normalized() * (r * 2.0 - away.length()) * 2.0 + Vector3(0, 5, 0)
+			player.vel += away_from.normalized() * (r * 2.0 - away_from.length()) * 2.0 + Vector3(0, 5, 0)
 	else:
-		player.shake = maxf(player.shake, clampf(1.0 - away.length() / 50.0, 0.0, 0.6))
+		player.shake = maxf(player.shake, clampf(1.0 - away_from.length() / 50.0, 0.0, 0.6))
+
+
+# --- playing together --------------------------------------------------------
+
+func body() -> Dictionary:
+	if _body.is_empty():
+		_body = player.body_state(0.0)
+	return _body
+
+
+## Host: do what a guest asked for, after checking it makes sense.
+func guest_action(peer: int, action: String, args: Array) -> void:
+	var cell := Vector3i.ZERO
+	if action in ["erase", "use"]:
+		if args.size() != 1 or not args[0] is Vector3i or not World.inside(args[0]):
+			return
+		cell = args[0]
+		if world.id_at(cell) == 0:
+			return
+	match action:
+		"place":
+			if meta.explore or args.size() != 4 or not args[0] is String or not args[1] is Vector3i \
+					or not args[2] is int or not args[3] is float or not BlockDB.item_by_key.has(args[0]):
+				return
+			_place_at(BlockDB.item_by_key[args[0]], args[1], posmod(args[2], 4), args[3], false)
+		"erase":
+			if meta.explore or cell.y == 0:
+				return
+			var key := BlockDB.item_for(world.id_at(cell))
+			world.remove(cell, [])
+			changed = true
+			if key != "":
+				net.tell(peer, &"_s_event", ["got", [key]])
+		"use":
+			var what: String = BlockDB.use[world.id_at(cell)]
+			if what.begins_with("swap:"):
+				world.swap(cell, BlockDB.id_of(what.trim_prefix("swap:")))
+				player.unstick()
+				changed = true
+			elif what == "tnt" and not meta.explore:
+				ignite(cell, [], FUSE)
+			elif what == "eat" and not meta.explore:
+				world.remove(cell, [])
+				changed = true
+		"pet", "unmob":
+			if args.size() != 1 or not args[0] is int:
+				return
+			var i := mobs.index_of(args[0])
+			if i < 0:
+				return
+			if action == "pet":
+				mobs.pet(i)
+			elif not meta.explore:
+				mobs.list.remove_at(i)
+				changed = true
+		"time":
+			if args.size() == 1 and args[0] is int and args[0] >= 0 and args[0] < TIMES.size():
+				change_time(args[0])
+		"fx":
+			if args.size() == 2 and args[0] in ["music", "confetti"] and args[1] is Vector3i:
+				_effect(args[0], args[1])
+				net.tell_all(&"_s_event", [args[0], [args[1]]], peer)
+
+
+## Guest: something happened on the host that isn't just a block changing.
+func net_event(kind: String, args: Array) -> void:
+	match kind:
+		"fuse":
+			_show_fuse(args[0], args[1], args[2], [])
+		"boom":
+			_blast_effects(args[0], args[1])
+		"music", "confetti":
+			_effect(kind, args[0])
+		"got":
+			var key: String = args[0]
+			if BlockDB.item_by_key.has(key):
+				mined[key] = mined.get(key, 0) + 1
+				collected.emit(key)
+
+
+func apply_blocks(cells: PackedInt32Array, values: PackedInt32Array) -> void:
+	for n in mini(cells.size(), values.size()):
+		if cells[n] >= 0 and cells[n] < world.data.size():
+			world.write(cells[n], values[n])
+	player.unstick()
+
+
+## Guest: keep up with the host's time of day and world switches.
+func follow(time: int, explore: bool, quirks: bool) -> void:
+	if time != time_index:
+		set_time(posmod(time, TIMES.size()))
+	if explore != bool(meta.explore):
+		meta.explore = explore
+		message.emit("Explore: the host has paused building" if explore else "Building")
+	if quirks != meta.quirks:
+		set_quirks(quirks)
+
+
+## Takes [id, name, pos, yaw, phase, swing] for every other player.
+func others_from(players: Array) -> void:
+	var seen := {}
+	for p: Array in players:
+		var id: int = p[0]
+		seen[id] = true
+		if not _others.has(id):
+			var tag := Label3D.new()
+			tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			tag.font_size = 48
+			tag.outline_size = 12
+			tag.pixel_size = 0.005
+			add_child(tag)
+			_others[id] = {"type": "avatar", "pos": p[2], "yaw": p[3], "tag": tag}
+		_others[id].merge({"to": p[2], "turn": p[3], "phase": p[4], "swing": p[5]}, true)
+		_others[id].tag.text = p[1]
+	for id: int in _others.keys():
+		if not seen.has(id):
+			_others[id].tag.queue_free()
+			_others.erase(id)
+	mobs.others = _others.values()
+	mobs.watchers = mobs.others.map(func(o: Dictionary) -> Vector3: return o.to)
+
+
+func _move_others(dt: float) -> void:
+	var k := minf(1.0, dt * 14.0)
+	for o: Dictionary in _others.values():
+		o.pos = o.pos.lerp(o.to, k)
+		o.yaw = lerp_angle(o.yaw, o.turn, k)
+		o.tag.position = o.pos + Vector3(0, 2.1, 0)
+
+
+## The host stepping out while the server carries on, or coming back.
+func set_away(on: bool) -> void:
+	away = on
+	visible = not on
+	player.set_process(not on)
+	player.move = Vector2.ZERO
+	player.jump_held = false
+	sleep_time = -1.0
+	player.lying = null
+	_body = {}
+	if not on:
+		player.unstick()
+	get_viewport().disable_3d = on
 
 
 # --- visuals -----------------------------------------------------------------

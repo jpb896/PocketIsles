@@ -18,6 +18,8 @@ var _sea_underside: MeshInstance3D
 var rots: Array[Dictionary] = [] ## per chunk: world index -> rotation (or filler direction)
 var lamps: Array[Dictionary] = [] ## per chunk: world index -> true
 var edits := {} ## world index -> id | rotation << 8; this is what gets saved
+var track := false ## hosting: remember which cells changed, to send to guests
+var dirty := {}
 var materials: Array[ShaderMaterial] = [] ## [solid, see-through]
 var focus := Vector3(128, 24, 128) ## chunks nearest this point are built first
 var ready_ratio := 0.0
@@ -126,6 +128,8 @@ func write(i: int, value: int, batch: Variant = null) -> void:
 		batch.append(old_value)
 	data[i] = id
 	edits[i] = value
+	if track:
+		dirty[i] = true
 	if value >> 8:
 		rots[ck][i] = value >> 8
 	else:
@@ -146,6 +150,10 @@ func write(i: int, value: int, batch: Variant = null) -> void:
 		for cz in range(z0, z1 + 1):
 			for cx in range(x0, x1 + 1):
 				_urgent[cx | (cz << 4) | (cy << 8)] = true
+
+
+func value_at(i: int) -> int:
+	return data[i] | (rots[chunk_of(i)].get(i, 0) << 8)
 
 
 ## Can this block go here? Checks both cells of two-cell items.

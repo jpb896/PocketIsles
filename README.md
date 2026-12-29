@@ -1,6 +1,6 @@
 # Pocket Isles
 
-An offline creative sandbox for Android, made with Godot 4.8. No ads, no purchases, and no internet permission.
+An offline creative sandbox for Android, made with Godot 4.8. No ads, no purchases, and nothing leaves your local network.
 
 ## Install the game
 
@@ -75,6 +75,18 @@ More bricks, planks, obsidian, dark marble and black roofing, each with slabs an
 tab, with pillars and windows), dark glass, two doors, a metal fence, a fireplace, piano and shelf, farm
 equipment, and **Food**: place it, then tap it to eat. Also coloured glass, gold, copper and gem blocks,
 sandstone, mossy cobblestone, and more decorations for indoors and out.
+
+## Playing together (0.6, in development)
+
+Two to four players on the same Wi-Fi, all on the same build.
+
+- **Host:** open a world, then pause, **Play together**, **Turn server on**.
+- **Others:** **Join a game** on the title screen, then pick the game or type the host's address.
+- **Keep running when I leave:** when on, the host's **Save and leave** goes to the title screen and the others play on. The app must stay open and on screen, because Android pauses it otherwise. **Turn server off** sends everyone out.
+
+The world is saved only on the host's device. Guests can build, break, use things and sleep. Undo and Explore belong to the host, and Explore applies to everyone.
+
+The Android build asks for network permissions for this. No socket is opened until you turn a server on or open **Join a game**. On Windows, allow the game through the firewall on private networks if asked.
 
 ## Open the project in Godot
 
